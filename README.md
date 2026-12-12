@@ -22,4 +22,4 @@ La compilación actual es el APK de depuración que genera GitHub Actions para i
 
 ## Interfaz y compilación
 
-La interfaz nativa se construye en Java en `app/src/main/java/com/zeroxcryp/MainActivity.java`. Usa un tema oscuro fijo, acento verde lima, superficies elevadas, campos redondeados y tarjetas para los accesos. La acción de GitHub compila el APK y publica el enlace de descarga en GitHub Pages.
+La interfaz nativa se construye en Java en `app/src/main/java/com/zeroxcryp/MainActivity.java`. Usa un tema oscuro fijo, acento verde lima, superficies elevadas, campos redondeados y tarjetas para los accesos. Crear y editar registros se hace en línea dentro de la lista; Guardar y Cancelar aparecen al final mientras hay una edición activa. La acción de GitHub compila el APK y publica el enlace de descarga en GitHub Pages.

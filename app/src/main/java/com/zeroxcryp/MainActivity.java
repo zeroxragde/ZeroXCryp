@@ -67,10 +67,22 @@ public class MainActivity extends Activity {
     private JSONObject vault;
     private String masterPassword;
     private String pendingPlainExport;
+    private String editingEntryId;
+    private boolean addingEntry;
+    private EntryEditor currentEditor;
     private final Map<String, String> revealed = new HashMap<>();
     private final Handler idleHandler = new Handler(Looper.getMainLooper());
     private final Handler revealHandler = new Handler(Looper.getMainLooper());
     private Runnable idleLock;
+
+    private static class EntryEditor {
+        JSONObject existing;
+        EditText name;
+        EditText username;
+        EditText url;
+        EditText password;
+        EditText extra;
+    }
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -321,11 +333,19 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, dp(48), 1); a.topMargin = dp(20); a.rightMargin = dp(5);
         LinearLayout.LayoutParams b = new LinearLayout.LayoutParams(0, dp(48), 1); b.topMargin = dp(20); b.leftMargin = dp(5);
         actions.addView(add, a); actions.addView(backup, b); root.addView(actions);
-        add.setOnClickListener(v -> showEntryDialog(null));
+        boolean editing = addingEntry || editingEntryId != null;
+        add.setEnabled(!editing);
+        backup.setEnabled(!editing);
+        settings.setEnabled(!editing);
+        add.setOnClickListener(v -> startEntryEdit(null));
         backup.setOnClickListener(v -> showBackupOptions());
         settings.setOnClickListener(v -> showSettings());
 
-        if (entries == null || entries.length() == 0) {
+        if (addingEntry) {
+            LinearLayout.LayoutParams editorParams = new LinearLayout.LayoutParams(-1, -2); editorParams.topMargin = dp(14);
+            root.addView(entryEditorCard(null), editorParams);
+        }
+        if ((entries == null || entries.length() == 0) && !addingEntry) {
             LinearLayout empty = surface(22); empty.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams ep2 = new LinearLayout.LayoutParams(-1, -2); ep2.topMargin = dp(18); root.addView(empty, ep2);
             TextView emptyIcon = text("＋", 24, ACCENT, true); emptyIcon.setGravity(Gravity.CENTER); emptyIcon.setBackground(roundRect(0xFF252D20, 0, 18));
@@ -334,20 +354,104 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams et = new LinearLayout.LayoutParams(-1, -2); et.topMargin = dp(13); empty.addView(emptyTitle, et);
             TextView emptyBody = text("Añade tu primera cuenta para empezar a proteger tus claves.", 12, MUTED, false); emptyBody.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams eb = new LinearLayout.LayoutParams(-1, -2); eb.topMargin = dp(7); empty.addView(emptyBody, eb);
-        } else {
+        } else if (entries != null) {
             for (int i = 0; i < entries.length(); i++) {
                 JSONObject entry = entries.optJSONObject(i);
                 if (entry != null) {
                     LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, -2);
                     cardParams.topMargin = dp(12);
-                    root.addView(entryCard(entry), cardParams);
+                    if (editingEntryId != null && editingEntryId.equals(entry.optString("id"))) root.addView(entryEditorCard(entry), cardParams);
+                    else root.addView(entryCard(entry), cardParams);
                 }
             }
         }
-        Button lock = button("Bloquear bóveda", false);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(46)); lp.topMargin = dp(20);
-        root.addView(lock, lp); lock.setOnClickListener(v -> lockVault());
+        if (editing) {
+            LinearLayout editorActions = new LinearLayout(this); editorActions.setOrientation(LinearLayout.HORIZONTAL);
+            Button cancel = button("Cancelar", false); Button save = button("Guardar registro  →", true);
+            LinearLayout.LayoutParams cancelParams = new LinearLayout.LayoutParams(0, dp(50), 0.8f); cancelParams.topMargin = dp(18); cancelParams.rightMargin = dp(5);
+            LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(0, dp(50), 1.2f); saveParams.topMargin = dp(18); saveParams.leftMargin = dp(5);
+            editorActions.addView(cancel, cancelParams); editorActions.addView(save, saveParams); root.addView(editorActions);
+            cancel.setOnClickListener(v -> cancelEntryEdit()); save.setOnClickListener(v -> saveEntryEdit());
+        } else {
+            Button lock = button("Bloquear bóveda", false);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(46)); lp.topMargin = dp(20);
+            root.addView(lock, lp); lock.setOnClickListener(v -> lockVault());
+        }
         setContentView(page(root));
+    }
+
+    private void startEntryEdit(JSONObject existing) {
+        revealed.clear();
+        if (existing == null) { addingEntry = true; editingEntryId = null; }
+        else { addingEntry = false; editingEntryId = existing.optString("id"); }
+        showVault();
+    }
+
+    private View entryEditorCard(JSONObject existing) {
+        EntryEditor editor = new EntryEditor(); editor.existing = existing; currentEditor = editor;
+        LinearLayout card = surface(16);
+        TextView eyebrow = text(existing == null ? "NUEVO REGISTRO" : "EDITAR REGISTRO", 9, ACCENT, true);
+        eyebrow.setLetterSpacing(0.13f); card.addView(eyebrow);
+        TextView title = text(existing == null ? "Añade un acceso" : existing.optString("name", "Editar acceso"), 20, TEXT, true);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2); titleParams.topMargin = dp(7); card.addView(title, titleParams);
+
+        editor.name = field("Ej. Correo personal", false); editor.name.setText(existing == null ? "" : existing.optString("name"));
+        editor.username = field("nombre@correo.com", false); editor.username.setText(existing == null ? "" : existing.optString("username"));
+        editor.url = field("https://ejemplo.com", false); editor.url.setText(existing == null ? "" : existing.optString("url"));
+        editor.url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        editor.password = field(existing == null ? "Escribe la contraseña" : "Vacío para conservarla", true);
+        editor.extra = field("Confirma tu clave extra", true);
+        addField(card, "Nombre del acceso", editor.name);
+        addField(card, "Usuario o correo", editor.username);
+        addField(card, "Sitio web", editor.url);
+        addField(card, existing == null ? "Contraseña" : "Nueva contraseña (opcional)", editor.password);
+        addField(card, "Clave extra", editor.extra);
+        TextView hint = text(existing == null
+                ? "La clave extra protege esta contraseña de forma independiente."
+                : "Deja la nueva contraseña vacía para conservar la actual.", 10, MUTED, false);
+        LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-1, -2); hintParams.topMargin = dp(12); card.addView(hint, hintParams);
+        return card;
+    }
+
+    private void cancelEntryEdit() {
+        addingEntry = false; editingEntryId = null; currentEditor = null; showVault();
+    }
+
+    private void saveEntryEdit() {
+        EntryEditor editor = currentEditor;
+        if (editor == null) return;
+        String name = editor.name.getText().toString().trim();
+        String username = editor.username.getText().toString().trim();
+        String url = editor.url.getText().toString().trim();
+        String password = editor.password.getText().toString();
+        String extra = editor.extra.getText().toString();
+        if (name.isEmpty()) { toast("Escribe el nombre de este acceso."); return; }
+        if (editor.existing == null && password.isEmpty()) { toast("Escribe la contraseña."); return; }
+        try {
+            if (!verifyExtra(extra)) { toast("La clave extra no coincide."); return; }
+            JSONObject target = editor.existing == null ? new JSONObject() : new JSONObject(editor.existing.toString());
+            if (editor.existing == null) { target.put("id", UUID.randomUUID().toString()); target.put("createdAt", System.currentTimeMillis()); }
+            target.put("name", name); target.put("username", username); target.put("url", url);
+            if (editor.existing == null || !password.isEmpty()) target.put("passwordBox", encryptEntry(password, extra));
+
+            JSONObject oldVault = new JSONObject(vault.toString());
+            JSONArray updated = new JSONArray();
+            JSONArray entries = vault.optJSONArray("entries");
+            if (editor.existing == null) updated.put(target);
+            if (entries != null) {
+                for (int i = 0; i < entries.length(); i++) {
+                    JSONObject entry = entries.optJSONObject(i);
+                    if (entry == null) continue;
+                    if (editor.existing != null && entry.optString("id").equals(editingEntryId)) updated.put(target);
+                    else updated.put(entry);
+                }
+            }
+            vault.put("entries", updated);
+            try { persistVault(); }
+            catch (Exception ex) { vault = oldVault; throw ex; }
+            addingEntry = false; editingEntryId = null; currentEditor = null; revealed.clear(); showVault();
+            toast(editor.existing == null ? "Acceso guardado." : "Acceso actualizado.");
+        } catch (Exception ex) { toast("No se pudo guardar este acceso."); }
     }
 
     private View entryCard(JSONObject entry) {
@@ -364,6 +468,8 @@ public class MainActivity extends Activity {
         TextView urlText = text(url.isEmpty() ? "Sin URL" : url, 10, MUTED, false); urlText.setMaxLines(1); urlText.setPadding(0, dp(4), 0, 0);
         meta.addView(urlText);
         Button more = button("⋯", false); heading.addView(more, new LinearLayout.LayoutParams(dp(42), dp(38)));
+        boolean allowActions = !addingEntry && editingEntryId == null;
+        more.setEnabled(allowActions);
         more.setOnClickListener(v -> showEntryMenu(entry));
         card.addView(heading);
         View divider = new View(this); divider.setBackgroundColor(0x252F372A);
@@ -377,8 +483,10 @@ public class MainActivity extends Activity {
         TextView pw = text(revealed.containsKey(id) ? revealed.get(id) : "••••••••••••", 12, 0xFFD4D9CF, false); pw.setSingleLine(true); pw.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         LinearLayout.LayoutParams pwp = new LinearLayout.LayoutParams(0, -2, 2); pwRow.addView(pw, pwp);
         Button reveal = button(revealed.containsKey(id) ? "Ocultar" : "Ver", false);
+        reveal.setEnabled(allowActions);
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-2, dp(36)); rp.leftMargin = dp(5); pwRow.addView(reveal, rp);
         Button copy = button("Copiar", false); LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, dp(36)); cp.leftMargin = dp(5); pwRow.addView(copy, cp);
+        copy.setEnabled(allowActions);
         LinearLayout.LayoutParams pwrp = new LinearLayout.LayoutParams(-1, -2); pwrp.topMargin = dp(8); card.addView(pwRow, pwrp);
         reveal.setOnClickListener(v -> {
             if (revealed.containsKey(id)) { revealed.remove(id); showVault(); }
@@ -401,39 +509,8 @@ public class MainActivity extends Activity {
     private void showEntryMenu(JSONObject entry) {
         String[] options = {"Editar", "Eliminar"};
         new AlertDialog.Builder(this).setTitle(entry.optString("name")).setItems(options, (dialog, which) -> {
-            if (which == 0) showEntryDialog(entry); else confirmDelete(entry);
+            if (which == 0) startEntryEdit(entry); else confirmDelete(entry);
         }).show();
-    }
-
-    private void showEntryDialog(JSONObject existing) {
-        boolean editing = existing != null;
-        LinearLayout form = column(18); form.setBackgroundColor(CARD);
-        EditText name = field("Ej. Correo personal", false); name.setText(editing ? existing.optString("name") : "");
-        EditText username = field("nombre@correo.com", false); username.setText(editing ? existing.optString("username") : "");
-        EditText url = field("ejemplo.com", false); url.setText(editing ? existing.optString("url") : "");
-        EditText password = field(editing ? "Vacío para conservarla" : "Escribe la contraseña", true);
-        EditText extra = field("Confirma tu clave extra", true);
-        addField(form, "Nombre del acceso", name); addField(form, "Usuario o correo", username); addField(form, "Sitio web", url);
-        addField(form, editing ? "Nueva contraseña (opcional)" : "Contraseña", password); addField(form, "Clave extra", extra);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(editing ? "Editar acceso" : "Añadir un acceso").setView(form)
-                .setNegativeButton("Cancelar", null).setPositiveButton(editing ? "Guardar cambios" : "Guardar acceso", null).create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            if (name.getText().toString().trim().isEmpty()) { toast("Escribe el nombre de este acceso."); return; }
-            if (!editing && password.getText().length() == 0) { toast("Escribe la contraseña."); return; }
-            String extraText = extra.getText().toString();
-            try {
-                if (!verifyExtra(extraText)) { toast("La clave extra no coincide."); return; }
-                JSONObject target;
-                if (editing) target = existing; else { target = new JSONObject(); target.put("id", UUID.randomUUID().toString()); target.put("createdAt", System.currentTimeMillis()); }
-                target.put("name", name.getText().toString().trim()); target.put("username", username.getText().toString().trim()); target.put("url", url.getText().toString().trim());
-                if (!editing || password.getText().length() > 0) target.put("passwordBox", encryptEntry(password.getText().toString(), extraText));
-                if (!editing) vault.getJSONArray("entries").put(0, target);
-                persistVault(); dialog.dismiss(); revealed.clear(); showVault();
-                toast(editing ? "Acceso actualizado." : "Acceso guardado.");
-            } catch (Exception ex) { toast("No se pudo guardar este acceso."); }
-        }));
-        dialog.show();
-        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
     }
 
     private void confirmDelete(JSONObject entry) {
@@ -636,6 +713,7 @@ public class MainActivity extends Activity {
         idleHandler.removeCallbacksAndMessages(null);
         revealHandler.removeCallbacksAndMessages(null);
         vault = null; masterPassword = null; revealed.clear();
+        editingEntryId = null; addingEntry = false; currentEditor = null;
         account = db.readAccount();
         if (account == null) showRegistration(); else showLogin();
     }
