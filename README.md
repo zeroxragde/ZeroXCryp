@@ -15,10 +15,23 @@ ZeroXCryp ahora usa una arquitectura compartida: panel web y APK Android se cone
 
 Se necesita Docker con Docker Compose y un servidor que pueda servir HTTPS. En desarrollo puedes abrir `http://localhost:8000` en la misma computadora; los navegadores consideran `localhost` un contexto seguro para WebCrypto. Para usar la APK o acceder desde otra computadora, configura HTTPS con un proxy como Caddy o Nginx.
 
-1. Copia `.env.example` como `.env` y cambia todas las claves de ejemplo por valores largos y aleatorios.
-2. Desde la raíz del repositorio ejecuta `docker compose up --build -d`.
-3. Abre `http://localhost:8000`. La API y el panel salen del mismo origen.
-4. Para publicar, asigna un dominio y configura TLS en el proxy; dirige el tráfico a `127.0.0.1:8000`.
+Instala Docker Desktop en Windows o Docker Engine/Compose en Linux. Al primer arranque el script crea `.env` con contraseñas aleatorias y lo deja fuera de Git.
+
+Windows PowerShell:
+
+```powershell
+.\start-windows.ps1
+```
+
+Linux:
+
+```bash
+bash ./start-linux.sh
+```
+
+Ambos comandos construyen e inician la API y MySQL, esperan a que `/api/health` responda y abren el panel en `http://localhost:8000`. Para revisar registros usa `./start-windows.ps1 logs` o `bash ./start-linux.sh logs`. Para detener servicios sin borrar la base usa el modo `stop`; los datos permanecen en el volumen `mysql_data`. `restart` vuelve a construir la API.
+
+Para publicar, asigna un dominio y configura TLS en un proxy; dirige el tráfico a `127.0.0.1:8000`. La APK requiere HTTPS. En desarrollo web puedes usar `http://localhost:8000`, que el navegador reconoce como contexto seguro local.
 
 MySQL inicializa las tablas usando `database/schema.sql` en el primer arranque y conserva los datos en el volumen Docker `mysql_data`. Para usar una base ya existente, ejecuta el script SQL manualmente y configura `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `MYSQL_USER` y `MYSQL_PASSWORD` en el proceso de Python.
 
