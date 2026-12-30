@@ -20,7 +20,7 @@ Instala Docker Desktop en Windows o Docker Engine/Compose en Linux. Al primer ar
 Windows PowerShell:
 
 ```powershell
-.\start-windows.ps1
+start-windows.bat
 ```
 
 Linux:
@@ -29,7 +29,7 @@ Linux:
 bash ./start-linux.sh
 ```
 
-Ambos comandos construyen e inician la API y MySQL, esperan a que `/api/health` responda y abren el panel en `http://localhost:8000`. Para revisar registros usa `./start-windows.ps1 logs` o `bash ./start-linux.sh logs`. Para detener servicios sin borrar la base usa el modo `stop`; los datos permanecen en el volumen `mysql_data`. `restart` vuelve a construir la API.
+Ambos comandos construyen e inician la API y MySQL, esperan a que `/api/health` responda y abren el panel en `http://localhost:8000`. Para revisar registros usa `start-windows.bat logs` o `bash ./start-linux.sh logs`. Para detener servicios sin borrar la base usa el modo `stop`; los datos permanecen en el volumen `mysql_data`. `restart` vuelve a construir la API.
 
 Para publicar, asigna un dominio y configura TLS en un proxy; dirige el tráfico a `127.0.0.1:8000`. La APK requiere HTTPS. En desarrollo web puedes usar `http://localhost:8000`, que el navegador reconoce como contexto seguro local.
 
