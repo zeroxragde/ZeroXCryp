@@ -10,6 +10,7 @@
     let binary = ''; bytes.forEach(value => binary += String.fromCharCode(value)); return btoa(binary);
   }
   function b64ToBytes(value) { return Uint8Array.from(atob(value), char => char.charCodeAt(0)); }
+  function bytesToHex(bytes) { return Array.from(bytes, value => value.toString(16).padStart(2, '0')).join(''); }
   function hexToBytes(value) { return Uint8Array.from(value.match(/.{2}/g) || [], part => parseInt(part, 16)); }
   function randomId() {
     if (crypto.randomUUID) return crypto.randomUUID();
@@ -68,7 +69,10 @@
     event.preventDefault(); const form = new FormData(event.currentTarget);
     try {
       const result = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email: form.get('email'), password: form.get('password') }) });
-      token = result.token; user = result; vaultKey = await deriveVaultKey(form.get('vault_key'), result.vault_salt);
+      const derived = await deriveVaultKey(form.get('vault_key'), result.vault_salt);
+      const verifier = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64ToBytes(result.vault_check_nonce), tagLength: 128 }, derived, b64ToBytes(result.vault_check_ciphertext))));
+      if (verifier.check !== 'zeroxcryp-vault-check-v1') throw new Error('La clave de cifrado no coincide con esta bóveda.');
+      token = result.token; user = result; vaultKey = derived;
       await openDashboard();
     } catch (error) { renderAuth(error.message); }
   }
@@ -77,8 +81,11 @@
     if (password.length < 12 || secret.length < 12) return renderAuth('La contraseña y la clave de cifrado deben tener al menos 12 caracteres.');
     if (password === secret) return renderAuth('Usa claves distintas para la cuenta y para cifrar la bóveda.');
     try {
-      const result = await api('/api/auth/register', { method: 'POST', body: JSON.stringify({ name: form.get('name'), email: form.get('email'), password }) });
-      token = result.token; user = result; vaultKey = await deriveVaultKey(secret, result.vault_salt); items = [];
+      const salt = crypto.getRandomValues(new Uint8Array(16)); const saltHex = bytesToHex(salt);
+      vaultKey = await deriveVaultKey(secret, saltHex);
+      const verifier = await encryptPayload({ check: 'zeroxcryp-vault-check-v1' });
+      const result = await api('/api/auth/register', { method: 'POST', body: JSON.stringify({ name: form.get('name'), email: form.get('email'), password, vault_salt: saltHex, vault_check_ciphertext: verifier.ciphertext, vault_check_nonce: verifier.nonce }) });
+      token = result.token; user = result; items = [];
       showDashboard();
     } catch (error) { renderAuth(error.message); }
   }

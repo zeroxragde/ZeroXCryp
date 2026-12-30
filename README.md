@@ -5,7 +5,7 @@ ZeroXCryp ahora usa una arquitectura compartida: panel web y APK Android se cone
 ## Datos y cifrado
 
 - El correo y la contraseña de cuenta sirven para autenticación. La API guarda la contraseña de cuenta como hash Argon2id.
-- La clave de cifrado es una frase distinta. El cliente deriva una clave AES-256-GCM con PBKDF2-HMAC-SHA256 y una sal aleatoria de cuenta que devuelve la API. Cada nota/acceso recibe un nonce AES-GCM nuevo.
+- La clave de cifrado es una frase distinta. El cliente deriva una clave AES-256-GCM con PBKDF2-HMAC-SHA256 y una sal aleatoria de cuenta. Un verificador cifrado permite detectar una clave incorrecta incluso cuando la bóveda aún está vacía. Cada nota/acceso recibe un nonce AES-GCM nuevo.
 - MySQL guarda tipo, color, nonce y texto cifrado. Títulos, notas, URLs, nombres de usuario y contraseñas quedan dentro del contenido cifrado.
 - La clave de cifrado solo vive en memoria mientras el usuario está conectado. Al cerrar sesión o recargar el panel hay que volver a introducirla.
 - Si se pierde la clave de cifrado, no hay recuperación del contenido. No existe recuperación de cuenta por correo en esta versión.
@@ -40,7 +40,7 @@ uvicorn api.main:app --host 0.0.0.0 --port 8000
 
 El script [database/schema.sql](database/schema.sql) crea:
 
-- `users`: perfil, correo único, hash Argon2id y sal pública para derivar el cifrado del cliente.
+- `users`: perfil, correo único, hash Argon2id, sal pública y verificador cifrado para derivar y comprobar la clave en el cliente.
 - `vault_items`: notas y accesos con propietario, tipo, JSON cifrado, nonce, color y fechas.
 
 La clave de cifrado no tiene columna y no llega a MySQL. No se almacena la contraseña de cuenta en claro.

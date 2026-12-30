@@ -1,5 +1,4 @@
 import os
-import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
@@ -64,6 +63,9 @@ class RegisterBody(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     email: EmailStr
     password: str = Field(min_length=12, max_length=256)
+    vault_salt: str = Field(pattern=r"^[0-9a-fA-F]{32}$")
+    vault_check_ciphertext: str = Field(min_length=24, max_length=128)
+    vault_check_nonce: str = Field(min_length=12, max_length=32)
 
 
 class LoginBody(BaseModel):
@@ -96,17 +98,17 @@ def health():
 def register(body: RegisterBody):
     require_jwt_config()
     email = str(body.email).strip().lower()
-    salt = secrets.token_bytes(16)
     connection = database()
     try:
         cursor = connection.cursor()
         cursor.execute(
-            "INSERT INTO users (name, email, password_hash, vault_salt) VALUES (%s, %s, %s, %s)",
-            (body.name.strip(), email, password_hasher.hash(body.password), salt),
+            "INSERT INTO users (name, email, password_hash, vault_salt, vault_check_ciphertext, vault_check_nonce) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (body.name.strip(), email, password_hasher.hash(body.password), body.vault_salt.lower(), body.vault_check_ciphertext, body.vault_check_nonce),
         )
         user_id = cursor.lastrowid
         connection.commit()
-        return {"token": issue_token(user_id), "name": body.name.strip(), "email": email, "vault_salt": salt.hex()}
+        return {"token": issue_token(user_id), "name": body.name.strip(), "email": email, "vault_salt": body.vault_salt.lower()}
     except mysql.connector.IntegrityError as exc:
         connection.rollback()
         raise HTTPException(status_code=409, detail="Ya existe una cuenta con ese correo.") from exc
@@ -120,7 +122,7 @@ def login(body: LoginBody):
     connection = database()
     try:
         cursor = connection.cursor(dictionary=True)
-        cursor.execute("SELECT id, name, email, password_hash, vault_salt FROM users WHERE email = %s", (str(body.email).strip().lower(),))
+        cursor.execute("SELECT id, name, email, password_hash, vault_salt, vault_check_ciphertext, vault_check_nonce FROM users WHERE email = %s", (str(body.email).strip().lower(),))
         row = cursor.fetchone()
         cursor.close()
         if row is None:
@@ -133,7 +135,14 @@ def login(body: LoginBody):
             cursor = connection.cursor()
             cursor.execute("UPDATE users SET password_hash = %s WHERE id = %s", (password_hasher.hash(body.password), row["id"]))
             connection.commit()
-        return {"token": issue_token(row["id"]), "name": row["name"], "email": row["email"], "vault_salt": bytes(row["vault_salt"]).hex()}
+        return {
+            "token": issue_token(row["id"]),
+            "name": row["name"],
+            "email": row["email"],
+            "vault_salt": row["vault_salt"],
+            "vault_check_ciphertext": row["vault_check_ciphertext"],
+            "vault_check_nonce": row["vault_check_nonce"],
+        }
     finally:
         connection.close()
 
