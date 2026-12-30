@@ -3,5 +3,10 @@ Thumbs.db
 desktop.ini
 .env
 .venv/
+data/
 __pycache__/
 *.py[cod]
+.gradle/
+build/
+app/build/
+local.properties

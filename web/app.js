@@ -35,7 +35,12 @@
     const response = await fetch(path, { ...options, headers });
     if (response.status === 204) return null;
     const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.detail || 'No se pudo conectar con ZeroXCryp.');
+    if (!response.ok) {
+      const detail = Array.isArray(result.detail)
+        ? result.detail.map(entry => entry?.msg || '').filter(Boolean).join(' ')
+        : result.detail;
+      throw new Error(detail || 'No se pudo conectar con ZeroXCryp.');
+    }
     return result;
   }
   function toast(message, error = false) {
@@ -45,7 +50,12 @@
   function escapeHtml(value = '') {
     return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
   }
+  function isDecryptError(error) {
+    const info = `${error?.name || ''} ${error?.message || ''}`;
+    return error?.name === 'OperationError' || /cifrado|operation|decrypt/i.test(info) || !error?.message;
+  }
   function setAuthMode(mode) {
+    if (!window.isSecureContext || !crypto.subtle) return;
     authMode = mode;
     document.querySelectorAll('.auth-tab').forEach(button => button.classList.toggle('active', button.dataset.auth === mode));
     renderAuth();
@@ -74,7 +84,9 @@
       if (verifier.check !== 'zeroxcryp-vault-check-v1') throw new Error('La clave de cifrado no coincide con esta bóveda.');
       token = result.token; user = result; vaultKey = derived;
       await openDashboard();
-    } catch (error) { renderAuth(error.message); }
+    } catch (error) {
+      renderAuth(isDecryptError(error) ? 'La clave de cifrado no coincide con esta bóveda.' : error.message);
+    }
   }
   async function register(event) {
     event.preventDefault(); const form = new FormData(event.currentTarget); const password = String(form.get('password')); const secret = String(form.get('vault_key'));
@@ -95,7 +107,7 @@
       const decrypted = await Promise.all(encryptedItems.map(async item => ({ ...item, payload: await decryptPayload(item) })));
       items = decrypted; showDashboard();
     } catch (error) {
-      if (/cifrado|operation|decrypt/i.test(error.message)) renderAuth('La clave de cifrado no coincide con esta bóveda.');
+      if (isDecryptError(error)) renderAuth('La clave de cifrado no coincide con esta bóveda.');
       else renderAuth(error.message);
       token = ''; user = null; vaultKey = null;
     }
@@ -111,7 +123,10 @@
     renderItems();
   }
   function logout() {
-    token = ''; user = null; vaultKey = null; items = []; section = 'notes';
+    token = ''; user = null; vaultKey = null; items = []; section = 'notes'; editing = null; detailItem = null;
+    $('#search').value = '';
+    document.querySelectorAll('.section-tab').forEach(tab => tab.classList.toggle('active', tab.dataset.section === 'notes'));
+    $('#newItemLabel').textContent = 'Nueva nota';
     dashboard.hidden = true; authView.hidden = false; $('#headerActions').hidden = true; setAuthMode('login');
   }
   document.querySelectorAll('.section-tab').forEach(button => button.addEventListener('click', () => {
@@ -144,7 +159,15 @@
     return `<article class="item-card note-card" data-item="${item.id}" style="--item-color:${safeColor(item.card_color)}"><div class="note-top"><span class="note-glyph">▤ &nbsp;NOTA</span><button class="item-menu" aria-label="Editar nota">···</button></div><h3>${escapeHtml(p.title || 'Sin título')}</h3><p class="note-excerpt">${escapeHtml(body || 'Nota vacía')}</p><div class="item-date">${escapeHtml(date)}</div></article>`;
   }
   function parseUrl(value) {
-    try { const url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`); if (!['http:', 'https:'].includes(url.protocol)) return null; return url; } catch { return null; }
+    const clean = String(value || '').trim();
+    if (!clean || /\s/.test(clean)) return null;
+    const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(clean);
+    if (!hasScheme && !clean.includes('.') && !/^localhost(:\d+)?(\/|$)/i.test(clean)) return null;
+    try {
+      const url = new URL(hasScheme ? clean : `https://${clean}`);
+      if (!['http:', 'https:'].includes(url.protocol)) return null;
+      return url;
+    } catch { return null; }
   }
   function accessCard(item) {
     const p = item.payload, parsed = parseUrl(p.url || ''), domain = parsed?.hostname || (p.url || 'Acceso privado');
@@ -180,11 +203,12 @@
     event.preventDefault(); const form = new FormData(event.currentTarget), isNote = (editing?.item_type || (section === 'notes' ? 'note' : 'access')) === 'note';
     const selectedColor = $('#editorFields .color-choice.selected')?.dataset.color || COLORS[0];
     const payload = isNote ? { title: String(form.get('title')).trim(), body: String(form.get('body') || '') } : { title: String(form.get('title')).trim(), url: String(form.get('url') || '').trim(), username: String(form.get('username') || '').trim(), password: String(form.get('password') || '') };
-    if (!isNote && payload.url && !parseUrl(payload.url)) return showEditorError('Escribe una URL válida o el nombre del lugar del acceso.');
+    if (!payload.title) return showEditorError('Escribe un título para guardar el registro.');
     try {
       const id = editing?.id || randomId(); const encrypted = await encryptPayload(payload);
       const body = { id, item_type: isNote ? 'note' : 'access', card_color: selectedColor, ...encrypted };
-      const saved = editing ? await api(`/api/items/${id}`, { method: 'PUT', body: JSON.stringify(body) }) : await api('/api/items', { method: 'POST', body: JSON.stringify(body) });
+      if (editing) await api(`/api/items/${id}`, { method: 'PUT', body: JSON.stringify(body) });
+      else await api('/api/items', { method: 'POST', body: JSON.stringify(body) });
       const local = { ...body, payload, created_at: editing?.created_at || new Date().toISOString(), updated_at: new Date().toISOString() };
       if (editing) items = items.map(item => item.id === id ? local : item); else items.unshift(local);
       $('#editorDialog').close(); renderItems(); toast(editing ? 'Cambios guardados.' : (isNote ? 'Nota cifrada y guardada.' : 'Acceso cifrado y guardado.'));
@@ -192,6 +216,7 @@
   });
   function showEditorError(message) { const error = $('#editorError'); error.textContent = message; error.hidden = false; }
   $('#cancelEdit').addEventListener('click', () => $('#editorDialog').close());
+  $('#closeEditor').addEventListener('click', () => $('#editorDialog').close());
   async function deleteItem(item) {
     if (!confirm(`¿Eliminar “${item.payload.title || 'este registro'}”?`)) return;
     try { await api(`/api/items/${item.id}`, { method: 'DELETE' }); items = items.filter(entry => entry.id !== item.id); $('#editorDialog').close(); $('#detailDialog').close(); renderItems(); toast('Registro eliminado.'); }
@@ -202,7 +227,8 @@
     $('#detailTitle').textContent = p.title || parsed?.hostname || 'Acceso';
     $('#detailBody').innerHTML = `<div class="detail-line"><span class="detail-label">URL O LUGAR</span><div class="detail-value">${parsed ? `<a href="${escapeHtml(parsed.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(p.url)}</a>` : escapeHtml(p.url || 'Sin URL')}</div></div><div class="detail-line"><span class="detail-label">FECHA DE INGRESO</span><div class="detail-value">${escapeHtml(formatDate(item.created_at))}</div></div><div class="detail-line"><span class="detail-label">USUARIO</span><div class="detail-value">${escapeHtml(p.username || 'Sin usuario')}</div></div><div class="detail-line"><span class="detail-label">CONTRASEÑA</span><div class="password-detail"><span class="detail-value" id="passwordText">••••••••••••</span><button type="button" class="detail-mini" id="togglePassword" aria-label="Mostrar contraseña">◉ Ver</button></div></div>`;
     $('#detailDialog').showModal();
-    $('#togglePassword').addEventListener('click', event => { const isVisible = $('#passwordText').textContent !== '••••••••••••'; $('#passwordText').textContent = isVisible ? '••••••••••••' : p.password; event.currentTarget.textContent = isVisible ? '◉ Ver' : '⊘ Ocultar'; });
+    let passwordVisible = false;
+    $('#togglePassword').addEventListener('click', event => { passwordVisible = !passwordVisible; $('#passwordText').textContent = passwordVisible ? (p.password || 'Sin contraseña') : '••••••••••••'; event.currentTarget.textContent = passwordVisible ? '⊘ Ocultar' : '◉ Ver'; });
   }
   $('#closeDetail').addEventListener('click', () => $('#detailDialog').close());
   $('#editFromDetail').addEventListener('click', () => { const item = detailItem; $('#detailDialog').close(); section = item.item_type === 'note' ? 'notes' : 'accesses'; openEditor(item); });

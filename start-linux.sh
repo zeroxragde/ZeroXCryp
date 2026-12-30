@@ -42,11 +42,18 @@ if grep -q 'replace-with' .env; then
   exit 1
 fi
 
-docker compose up --build -d
+app_port="$(grep -E '^APP_PORT=' .env | tail -n 1 | cut -d= -f2- | tr -d '\r"' || true)"
+app_port="${app_port:-8000}"
+
+if [[ "$mode" == "restart" ]]; then
+  docker compose up --build --force-recreate -d
+else
+  docker compose up --build -d
+fi
 if command -v curl >/dev/null 2>&1; then
   ready=0
   for _ in $(seq 1 60); do
-    if curl --fail --silent http://localhost:8000/api/health >/dev/null; then ready=1; break; fi
+    if curl --fail --silent "http://localhost:${app_port}/api/health" >/dev/null; then ready=1; break; fi
     sleep 2
   done
   if [[ "$ready" -ne 1 ]]; then
@@ -54,5 +61,5 @@ if command -v curl >/dev/null 2>&1; then
     exit 1
   fi
 fi
-echo "ZeroXCryp está disponible en http://localhost:8000"
-if command -v xdg-open >/dev/null 2>&1; then xdg-open http://localhost:8000 >/dev/null 2>&1 & fi
+echo "ZeroXCryp está disponible en http://localhost:${app_port}"
+if command -v xdg-open >/dev/null 2>&1; then xdg-open "http://localhost:${app_port}" >/dev/null 2>&1 & fi
