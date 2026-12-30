@@ -1,25 +1,58 @@
-# ZeroXCryp para Android
+# ZeroXCryp · notas y accesos
 
-ZeroXCryp es una aplicación Android nativa. La página de GitHub Pages solo ofrece el APK; no guarda ni administra contraseñas. La bóveda se almacena en SQLite dentro del espacio privado de la app.
+ZeroXCryp ahora usa una arquitectura compartida: panel web y APK Android se conectan a una API de Python que guarda registros cifrados en MySQL. La clave de cifrado se deriva dentro del navegador/dispositivo y no se envía a la API.
 
-## Instalar
+## Datos y cifrado
 
-1. Abre <https://zeroxragde.github.io/ZeroXCryp/> desde tu teléfono Android.
-2. Pulsa **Descargar e instalar ZeroXCryp** y abre el archivo APK descargado.
-3. Autoriza temporalmente la instalación desde tu navegador si Android lo solicita y confirma.
-4. Crea tu perfil, contraseña principal y clave extra.
+- El correo y la contraseña de cuenta sirven para autenticación. La API guarda la contraseña de cuenta como hash Argon2id.
+- La clave de cifrado es una frase distinta. El cliente deriva una clave AES-256-GCM con PBKDF2-HMAC-SHA256 y una sal aleatoria de cuenta que devuelve la API. Cada nota/acceso recibe un nonce AES-GCM nuevo.
+- MySQL guarda tipo, color, nonce y texto cifrado. Títulos, notas, URLs, nombres de usuario y contraseñas quedan dentro del contenido cifrado.
+- La clave de cifrado solo vive en memoria mientras el usuario está conectado. Al cerrar sesión o recargar el panel hay que volver a introducirla.
+- Si se pierde la clave de cifrado, no hay recuperación del contenido. No existe recuperación de cuenta por correo en esta versión.
+- Al mostrar un favicon de dominio, el navegador carga el icono sugerido de Google Favicon Service, por lo que Google recibe el dominio de esa tarjeta. Las tarjetas conservan color e inicial si no hay URL.
 
-La compilación actual es el APK de depuración que genera GitHub Actions para instalación directa; no está publicado en Google Play.
+## Ejecutar el servidor
 
-## Protección y copias
+Se necesita Docker con Docker Compose y un servidor que pueda servir HTTPS. En desarrollo puedes abrir `http://localhost:8000` en la misma computadora; los navegadores consideran `localhost` un contexto seguro para WebCrypto. Para usar la APK o acceder desde otra computadora, configura HTTPS con un proxy como Caddy o Nginx.
 
-- La base SQLite privada guarda la bóveda cifrada con AES-GCM. La clave principal se deriva mediante PBKDF2-HMAC-SHA256 y sal aleatoria.
-- Cada contraseña tiene una capa AES-GCM adicional cifrada con una clave derivada de la clave extra y una sal propia.
-- La pantalla se bloquea después de cinco minutos de inactividad.
-- **Copia / Drive** abre el selector de documentos Android para guardar/restaurar el archivo JSON cifrado. Puedes elegir Google Drive como destino. El respaldo no sincroniza automáticamente.
-- En **Copia / Drive** o **Ajustes** puedes usar **Exportar JSON con claves** para crear un archivo JSON con nombre, URL, usuario y contraseñas ya descifradas. La app avisa y pide la clave extra antes de prepararlo. Ese archivo queda sin cifrar: guárdalo solo en una ubicación protegida y elimínalo cuando ya no lo necesites.
-- Guarda el respaldo antes de reinstalar o actualizar. Si pierdes la contraseña principal o la clave extra no hay recuperación.
+1. Copia `.env.example` como `.env` y cambia todas las claves de ejemplo por valores largos y aleatorios.
+2. Desde la raíz del repositorio ejecuta `docker compose up --build -d`.
+3. Abre `http://localhost:8000`. La API y el panel salen del mismo origen.
+4. Para publicar, asigna un dominio y configura TLS en el proxy; dirige el tráfico a `127.0.0.1:8000`.
 
-## Interfaz y compilación
+MySQL inicializa las tablas usando `database/schema.sql` en el primer arranque y conserva los datos en el volumen Docker `mysql_data`. Para usar una base ya existente, ejecuta el script SQL manualmente y configura `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `MYSQL_USER` y `MYSQL_PASSWORD` en el proceso de Python.
 
-La interfaz nativa se construye en Java en `app/src/main/java/com/zeroxcryp/MainActivity.java`. Usa un tema oscuro fijo, acento verde lima, superficies elevadas, campos redondeados y tarjetas para los accesos. Crear y editar registros se hace en línea dentro de la lista; Guardar y Cancelar aparecen al final mientras hay una edición activa. La acción de GitHub compila el APK y publica el enlace de descarga en GitHub Pages.
+También se puede ejecutar sin Docker:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r api\requirements.txt
+$env:MYSQL_HOST = "127.0.0.1"
+$env:MYSQL_DATABASE = "zeroxcryp"
+$env:MYSQL_USER = "zeroxcryp_app"
+$env:MYSQL_PASSWORD = "tu-clave-mysql"
+$env:JWT_SECRET = "pon-aqui-un-secreto-aleatorio-de-32-caracteres-o-mas"
+uvicorn api.main:app --host 0.0.0.0 --port 8000
+```
+
+## Esquema MySQL
+
+El script [database/schema.sql](database/schema.sql) crea:
+
+- `users`: perfil, correo único, hash Argon2id y sal pública para derivar el cifrado del cliente.
+- `vault_items`: notas y accesos con propietario, tipo, JSON cifrado, nonce, color y fechas.
+
+La clave de cifrado no tiene columna y no llega a MySQL. No se almacena la contraseña de cuenta en claro.
+
+## Usar la web y la APK
+
+El panel web se sirve en la raíz de FastAPI. Inicia sesión con el correo, contraseña de cuenta y clave de cifrado. Las secciones **Notas** y **Accesos** permiten crear, editar, buscar y eliminar tarjetas. Los accesos muestran URL/lugar, usuario, fecha, botón para revelar la contraseña y botón de copia.
+
+La APK Android usa un WebView para ofrecer exactamente el mismo panel. Al abrirla por primera vez solicita el origen HTTPS del servidor, por ejemplo `https://vault.tudominio.com`. Puedes cambiarlo desde el botón de ajustes del encabezado. La APK de GitHub Pages no se conecta a la página de descarga; necesita tu instancia de API Python activa.
+
+Para compilar localmente, abre el proyecto Gradle Android o ejecuta `gradle --no-daemon assembleDebug`. El APK queda en `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions también compila y copia un APK al sitio de descarga.
+
+## Tablas
+
+`users` (uno a muchos) `vault_items`; la llave foránea elimina los registros cifrados de un usuario cuando se elimina su cuenta. Cada registro tiene UUID global e índice por dueño/fecha.

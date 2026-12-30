@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#090d15" />
+  <meta name="description" content="ZeroXCryp: notas privadas y accesos protegidos." />
+  <title>ZeroXCryp · tu espacio privado</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="ambient ambient-blue"></div><div class="ambient ambient-red"></div>
+  <main id="app" class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="ZeroXCryp inicio"><span class="brand-symbol">Z<span>×</span></span><span>ZeroXCryp<small>PRIVATE SPACE</small></span></a>
+      <div id="headerActions" class="header-actions" hidden></div>
+    </header>
+    <section id="authView" class="auth-layout">
+      <div class="hero-copy"><div class="eyebrow"><span class="live-dot"></span> ESPACIO PERSONAL CIFRADO</div><h1>Todo lo que<br />quieres guardar,<br /><em>en privado.</em></h1><p>Notas e inicios de sesión en un solo lugar. Cifrados antes de llegar al servidor.</p>
+        <div class="hero-pills"><span>◈ AES-GCM</span><span>● Privado por diseño</span></div>
+      </div>
+      <section class="auth-card glass" aria-live="polite">
+        <div class="auth-tabs"><button class="auth-tab active" data-auth="login">Iniciar sesión</button><button class="auth-tab" data-auth="register">Crear cuenta</button></div>
+        <div id="authContent"></div>
+      </section>
+    </section>
+    <section id="dashboard" hidden>
+      <div class="welcome-row"><div><div class="eyebrow"><span class="live-dot"></span> TU ESPACIO</div><h1 id="welcomeTitle">Tu panel</h1><p id="welcomeCopy">Tus notas y accesos, guardados de forma privada.</p></div><div class="secure-badge"><span>◈</span> CIFRADO ACTIVO</div></div>
+      <nav class="section-tabs" aria-label="Secciones"><button class="section-tab active" data-section="notes"><span>▤</span> Notas <b id="noteCount">0</b></button><button class="section-tab" data-section="accesses"><span>⌘</span> Accesos <b id="accessCount">0</b></button><span class="tab-line"></span></nav>
+      <div class="toolbar"><div class="search-wrap"><span>⌕</span><input id="search" type="search" placeholder="Buscar en tu espacio" autocomplete="off" /></div><button id="newItem" class="button button-primary"><span>＋</span><span id="newItemLabel">Nueva nota</span></button></div>
+      <div id="itemsGrid" class="items-grid"></div>
+      <footer class="app-footer"><span>ZeroXCryp · <span id="footerEmail"></span></span><span><i></i> Tus datos se descifran en este dispositivo</span></footer>
+    </section>
+  </main>
+  <dialog id="editorDialog" class="modal"><form id="editorForm" class="modal-card" method="dialog"><div class="modal-heading"><div><div class="eyebrow">NUEVO CONTENIDO</div><h2 id="editorTitle">Nueva nota</h2></div><button class="close-button" value="cancel" aria-label="Cerrar">×</button></div><div id="editorFields"></div><p id="editorError" class="form-error" hidden></p><div class="modal-actions"><button type="button" id="deleteItem" class="button button-danger" hidden>Eliminar</button><span></span><button type="button" class="button button-quiet" id="cancelEdit">Cancelar</button><button type="submit" class="button button-primary">Guardar</button></div></form></dialog>
+  <dialog id="detailDialog" class="modal"><section class="modal-card detail-card"><div class="modal-heading"><div><div class="eyebrow">DETALLES DEL ACCESO</div><h2 id="detailTitle"></h2></div><button class="close-button" id="closeDetail" aria-label="Cerrar">×</button></div><div id="detailBody"></div><div class="modal-actions"><button type="button" class="button button-quiet" id="editFromDetail">Editar</button><span></span><button type="button" class="button button-primary" id="copyPassword">Copiar clave</button></div></section></dialog>
+  <div id="toast" class="toast" hidden></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>

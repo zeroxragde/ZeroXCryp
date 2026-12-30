@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#0b0d0b" />
-    <meta name="description" content="Descarga ZeroXCryp, el gestor de claves nativo para Android." />
-    <title>ZeroXCryp — Android</title>
+    <meta name="description" content="ZeroXCryp guarda notas y accesos cifrados, con web y Android conectados a tu servidor." />
+    <title>ZeroXCryp — Notas y accesos privados</title>
     <style>
       :root{color-scheme:dark;--bg:#0b0d0b;--surface:#151a14;--line:#2b3327;--text:#f4f5ef;--muted:#9aa393;--accent:#d4f56e;--ink:#182013}
       *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 52% -30%,#2a3422 0,var(--bg) 56%);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;place-items:center;padding:22px}
@@ -21,23 +21,22 @@
   <body>
     <main>
       <div class="brand"><span class="mark">⬟</span><span>ZeroXCryp<span class="tag">GESTOR LOCAL CIFRADO</span></span></div>
-      <div class="eyebrow">APLICACIÓN NATIVA PARA ANDROID</div>
+      <div class="eyebrow">NOTAS Y ACCESOS · CIFRADOS EN TU DISPOSITIVO</div>
       <div class="shield" aria-hidden="true">▣</div>
       <h1>Tus claves.<br />Bajo tu control.</h1>
-      <p>ZeroXCryp guarda tus accesos en una bóveda cifrada dentro del teléfono. No necesitas una cuenta en línea.</p>
-      <a class="install" href="downloads/ZeroXCryp.apk" download>Descargar e instalar ZeroXCryp</a>
+      <p>Guarda notas y cuentas en un espacio privado accesible desde web y Android. Tu servidor Python y MySQL almacena el contenido cifrado.</p>
+      <a class="install" href="downloads/ZeroXCryp.apk" download>Descargar ZeroXCryp para Android</a>
       <section class="card">
-        <div class="row"><span class="check">✓</span><p>Aplicación Android nativa; tus accesos permanecen en el teléfono.</p></div>
-        <div class="row"><span class="check">✓</span><p>La bóveda usa cifrado AES-GCM; cada contraseña tiene una clave extra independiente.</p></div>
-        <div class="row"><span class="check">✓</span><p>Después de descargar el APK, ábrelo y confirma la instalación de Android.</p></div>
+        <div class="row"><span class="check">✓</span><p>Notas con título y vista previa; accesos con URL, usuario, contraseña oculta y color.</p></div>
+        <div class="row"><span class="check">✓</span><p>La clave privada se usa localmente para cifrar cada registro antes de subirlo a MySQL.</p></div>
+        <div class="row"><span class="check">✓</span><p>Configura tu servidor HTTPS de ZeroXCryp para usar web o abrir la APK Android.</p></div>
       </section>
-      <p class="ios" id="ios-note">Este archivo APK solo funciona en Android.</p>
-      <footer>Conserva tu contraseña principal y clave extra.<br />Usa Copia / Drive dentro de la app para guardar un respaldo cifrado.</footer>
+      <p class="ios" id="ios-note">La APK funciona en Android. El panel web abre en el navegador.</p>
+      <footer>La página de GitHub Pages distribuye la APK.<br />El panel web y la API se ejecutan en tu servidor Python.</footer>
     </main>
     <script>
       if(/iPhone|iPad|iPod/i.test(navigator.userAgent)){document.querySelector('#ios-note').style.display='block';document.querySelector('.install').textContent='ZeroXCryp está disponible para Android';document.querySelector('.install').removeAttribute('href')}
       if('serviceWorker' in navigator){navigator.serviceWorker.getRegistrations().then(registrations=>registrations.forEach(registration=>{const worker=registration.active||registration.waiting||registration.installing;if(worker&&worker.scriptURL.includes('/ZeroXCryp/sw.js'))registration.unregister()}))}
-      if('caches' in window){caches.keys().then(keys=>keys.filter(key=>key.startsWith('zeroxcryp-pwa-')).forEach(key=>caches.delete(key)))}
     </script>
   </body>
 </html>
