@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#090d15" />
   <meta name="description" content="ZeroXCryp: notas privadas y accesos protegidos." />
   <title>ZeroXCryp · tu espacio privado</title>
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/styles.css?v=8" />
 </head>
 <body>
   <div class="ambient ambient-blue"></div><div class="ambient ambient-red"></div>
@@ -18,6 +18,7 @@
     <section id="authView" class="auth-layout">
       <div class="hero-copy"><div class="eyebrow"><span class="live-dot"></span> ESPACIO PERSONAL CIFRADO</div><h1>Todo lo que<br />quieres guardar,<br /><em>en privado.</em></h1><p>Notas e inicios de sesión en un solo lugar. Cifrados antes de llegar al servidor.</p>
         <div class="hero-pills"><span>◈ AES-GCM</span><span>● Privado por diseño</span></div>
+        <div class="hero-actions"><a class="button apk-download-btn" href="/api/download/android" download="ZeroXCryp.apk"><span>↓</span> Descargar APK Android</a></div>
       </div>
       <section class="auth-card glass" aria-live="polite">
         <div class="auth-tabs"><button class="auth-tab active" data-auth="login">Iniciar sesión</button><button class="auth-tab" data-auth="register">Crear cuenta</button></div>
@@ -25,16 +26,71 @@
       </section>
     </section>
     <section id="dashboard" hidden>
-      <div class="welcome-row"><div><div class="eyebrow"><span class="live-dot"></span> TU ESPACIO</div><h1 id="welcomeTitle">Tu panel</h1><p id="welcomeCopy">Tus notas y accesos, guardados de forma privada.</p></div><div class="secure-badge"><span>◈</span> CIFRADO ACTIVO</div></div>
+      <div class="welcome-row"><div><div class="eyebrow"><span class="live-dot"></span> TU ESPACIO</div><h1 id="welcomeTitle">Tu panel</h1><p id="welcomeCopy">Tus notas y accesos, guardados de forma privada.</p></div><button type="button" id="vaultStatusBadge" class="secure-badge"><span>◈</span> CIFRADO ACTIVO</button></div>
       <nav class="section-tabs" aria-label="Secciones"><button class="section-tab active" data-section="notes"><span>▤</span> Notas <b id="noteCount">0</b></button><button class="section-tab" data-section="accesses"><span>⌘</span> Accesos <b id="accessCount">0</b></button><span class="tab-line"></span></nav>
-      <div class="toolbar"><div class="search-wrap"><span>⌕</span><input id="search" type="search" placeholder="Buscar en tu espacio" autocomplete="off" /></div><button id="newItem" class="button button-primary"><span>＋</span><span id="newItemLabel">Nueva nota</span></button></div>
+      <div class="toolbar"><div class="search-wrap"><span>⌕</span><input id="search" type="search" placeholder="Buscar en tu espacio" autocomplete="off" /></div><div class="toolbar-actions"><label class="sort-wrap" aria-label="Ordenar tarjetas"><span>⇅</span><select id="sortSelect" aria-label="Ordenar tarjetas"><option value="custom">Personalizado</option><option value="newest">Más recientes</option><option value="oldest">Más antiguos</option><option value="az">A-Z</option></select></label><button id="newItem" class="button button-primary"><span>＋</span><span id="newItemLabel">Nueva nota</span></button></div></div>
       <div id="itemsGrid" class="items-grid"></div>
-      <footer class="app-footer"><span>ZeroXCryp · <span id="footerEmail"></span></span><span><i></i> Tus datos se descifran en este dispositivo</span></footer>
+      <footer class="app-footer"><span>ZeroXCryp · <span id="footerEmail"></span></span><a class="footer-apk-link" href="/api/download/android" download="ZeroXCryp.apk">↓ Descargar APK Android</a><span><i></i> Tus datos se descifran en este dispositivo</span></footer>
     </section>
   </main>
   <dialog id="editorDialog" class="modal"><form id="editorForm" class="modal-card" method="dialog"><div class="modal-heading"><div><div class="eyebrow">NUEVO CONTENIDO</div><h2 id="editorTitle">Nueva nota</h2></div><button type="button" id="closeEditor" class="close-button" aria-label="Cerrar">×</button></div><div id="editorFields"></div><p id="editorError" class="form-error" hidden></p><div class="modal-actions"><button type="button" id="deleteItem" class="button button-danger" hidden>Eliminar</button><span></span><button type="button" class="button button-quiet" id="cancelEdit">Cancelar</button><button type="submit" class="button button-primary">Guardar</button></div></form></dialog>
   <dialog id="detailDialog" class="modal"><section class="modal-card detail-card"><div class="modal-heading"><div><div class="eyebrow">DETALLES DEL ACCESO</div><h2 id="detailTitle"></h2></div><button class="close-button" id="closeDetail" aria-label="Cerrar">×</button></div><div id="detailBody"></div><div class="modal-actions"><button type="button" class="button button-quiet" id="editFromDetail">Editar</button><span></span><button type="button" class="button button-primary" id="copyPassword">Copiar clave</button></div></section></dialog>
+  <dialog id="profileDialog" class="modal">
+    <section class="modal-card profile-card">
+      <div class="modal-heading">
+        <div><div class="eyebrow">CONFIGURACIÓN</div><h2>Perfil y seguridad</h2></div>
+        <button type="button" id="closeProfile" class="close-button" aria-label="Cerrar">×</button>
+      </div>
+      <form id="profileForm">
+        <label class="field">NOMBRE<input id="profileName" name="name" type="text" maxlength="120" required /></label>
+        <p id="profileSessionStatus" class="session-status"></p>
+        <label class="checkbox-row"><input id="profileNeverExpires" type="checkbox" /><span>Sesión sin vencimiento</span></label>
+        <label class="field">DURACIÓN DE SESIÓN (DÍAS)<input id="profileSessionDays" name="session_days" type="number" min="0" max="90" required /><small>0 = sin vencimiento, o de 1 a 90 días. Si no lo configuras, en web dura 1 día y en la APK Android no vence. Tu clave de cifrado nunca se guarda en el navegador.</small></label>
+        <p id="profileError" class="form-error" hidden></p>
+        <div class="modal-actions"><span></span><button type="submit" id="saveProfileBtn" class="button button-primary">Guardar perfil</button></div>
+      </form>
+    </section>
+  </dialog>
+  <dialog id="recoveryDialog" class="modal">
+    <section class="modal-card recovery-card">
+      <div class="modal-heading">
+        <div>
+          <div class="eyebrow" id="recoveryEyebrow">RECUPERACIÓN · PASO 1 DE 2</div>
+          <h2 id="recoveryTitle">Recuperar contraseña</h2>
+        </div>
+        <button type="button" id="closeRecovery" class="close-button" aria-label="Cerrar">×</button>
+      </div>
+      <div id="recoveryStep1">
+        <p class="auth-sub">Ingresa tu correo electrónico registrado. Te enviaremos un código de 6 dígitos (expira en 15 minutos) para desbloquear tu cuenta y elegir una nueva contraseña.</p>
+        <form id="forgotPasswordForm">
+          <label class="field">CORREO ELECTRÓNICO<input id="recoveryEmail" name="email" type="email" placeholder="tu@correo.com" autocomplete="email" required /></label>
+          <p id="recoveryStep1Error" class="form-error" hidden></p>
+          <p id="recoveryStep1Info" class="recovery-info" hidden></p>
+          <div class="modal-actions">
+            <button type="button" id="goToRecoveryStep2" class="button button-quiet">Ya tengo un código</button>
+            <span></span>
+            <button type="submit" id="sendRecoveryCodeBtn" class="button button-primary">Enviar código</button>
+          </div>
+        </form>
+      </div>
+      <div id="recoveryStep2" hidden>
+        <p class="auth-sub">Escribe el código de 6 dígitos que enviamos a tu correo y define tu nueva contraseña de acceso. Tus datos cifrados permanecerán intactos.</p>
+        <form id="resetPasswordForm">
+          <label class="field">CORREO ELECTRÓNICO<input id="resetEmail" name="email" type="email" placeholder="tu@correo.com" autocomplete="email" required /></label>
+          <label class="field">CÓDIGO DE 6 DÍGITOS<input id="resetCode" name="code" class="code-input" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="000000" autocomplete="one-time-code" required /></label>
+          <label class="field">NUEVA CONTRASEÑA (12+ CARACTERES)<div class="password-wrap"><input id="resetNewPassword" name="new_password" type="password" minlength="12" maxlength="256" placeholder="Mínimo 12 caracteres" autocomplete="new-password" required /><button type="button" class="password-toggle" data-toggle-password="new_password" aria-label="Mostrar u ocultar clave" title="Mostrar u ocultar clave">◉</button></div></label>
+          <label class="field">CONFIRMAR NUEVA CONTRASEÑA<div class="password-wrap"><input id="resetConfirmPassword" name="confirm_password" type="password" minlength="12" maxlength="256" placeholder="Repite tu nueva contraseña" autocomplete="new-password" required /><button type="button" class="password-toggle" data-toggle-password="confirm_password" aria-label="Mostrar u ocultar clave" title="Mostrar u ocultar clave">◉</button></div></label>
+          <p id="recoveryStep2Error" class="form-error" hidden></p>
+          <div class="modal-actions">
+            <button type="button" id="backToRecoveryStep1" class="button button-quiet">← Volver</button>
+            <span></span>
+            <button type="submit" id="resetPasswordSubmitBtn" class="button button-primary">Cambiar contraseña</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </dialog>
   <div id="toast" class="toast" hidden></div>
-  <script src="/app.js" defer></script>
+  <script src="/app.js?v=8" defer></script>
 </body>
 </html>

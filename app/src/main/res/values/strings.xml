@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">ZeroXCryp</string>
+    <string name="brand_tagline">BÓVEDA PRIVADA</string>
+    <string name="encrypted_badge">AES-GCM</string>
+    <string name="tab_notes">Notas</string>
+    <string name="tab_accesses">Accesos</string>
+    <string name="tab_profile">Perfil</string>
+    <string name="auth_login_tab">Iniciar sesión</string>
+    <string name="auth_register_tab">Crear cuenta</string>
+    <string name="search_hint">Buscar notas o accesos…</string>
+    <string name="legacy_locked_title">Cifrado con clave anterior</string>
+    <string name="legacy_locked_hint">Este elemento fue cifrado con una clave anterior y no puede abrirse con la clave actual.</string>
+</resources>

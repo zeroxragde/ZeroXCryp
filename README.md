@@ -1,6 +1,6 @@
 # ZeroXCryp · notas y accesos
 
-ZeroXCryp usa una arquitectura compartida: panel web y APK Android se conectan a una API de Python que guarda registros cifrados en MySQL (compartido entre Windows y Linux). En Windows la API se ejecuta de forma nativa sin Docker; Docker se utiliza únicamente en Linux. La clave de cifrado se deriva dentro del navegador/dispositivo y no se envía a la API.
+ZeroXCryp usa una arquitectura compartida: panel web y APK Android se conectan a una API de Python que guarda registros cifrados en MySQL (compartido entre Windows y Linux). Tanto en Windows como en Linux la API se ejecuta de forma nativa con Python + `.venv` + `uvicorn` sin Docker (`docker-compose.yml` permanece disponible solo como alternativa opcional). La clave de cifrado se deriva dentro del navegador/dispositivo y no se envía a la API.
 
 ## Datos y cifrado
 
@@ -31,19 +31,32 @@ Comandos disponibles en Windows:
 - `start-windows.bat restart`: detiene y vuelve a iniciar el servicio.
 - `start-windows.bat stop`: detiene el servicio sin tocar la base de datos MySQL.
 
-### Linux (Docker / Docker Compose)
+### Linux (nativo, sin Docker, conectado a MySQL)
 
-En Linux se utiliza Docker Engine con Docker Compose para levantar la API de Python y MySQL 8.4:
+En Linux la API se ejecuta directamente con Python 3.10+, `.venv` y `uvicorn`, conectándose al MySQL configurado en `.env` (sin requerir Docker ni `MYSQL_ROOT_PASSWORD`). En Debian/Ubuntu asegúrate de tener `python3-venv` y `python3-pip`:
 
 ```bash
-bash ./start-linux.sh
+sudo apt update && sudo apt install -y python3-venv python3-pip
+chmod +x start-linux.sh
+./start-linux.sh
 ```
 
-El script crea `.env` con contraseñas aleatorias (fuera de Git), construye e inicia la API y MySQL, espera a que `/api/health` responda y abre el panel en `http://localhost:8000` (o el puerto configurado en `APP_PORT`). Para revisar registros usa `bash ./start-linux.sh logs`, para detener sin borrar el volumen `mysql_data` usa `stop` y para reconstruir/reiniciar usa `restart`.
+En el primer arranque el script crea `.env` con `JWT_SECRET`, `VAULT_MASTER_KEY` y `APP_API_TOKEN` aleatorios y marcadores `MYSQL_*` para que configures tus credenciales antes de iniciar. Cuando `.env` esté listo, crea `.venv`, instala `api/requirements.txt`, arranca `uvicorn` en segundo plano (`data/zeroxcryp.pid` y `data/zeroxcryp.log`) y valida `/api/health`. En servidores sin entorno gráfico no intenta abrir el navegador.
+
+Comandos disponibles en Linux:
+
+- `./start-linux.sh` o `./start-linux.sh start`: inicia en segundo plano con `nohup` (`--no-browser` evita abrir navegador incluso con sesión gráfica).
+- `./start-linux.sh run`: inicia en primer plano (útil para depurar o ejecutar bajo `systemd`).
+- `./start-linux.sh stop`: detiene el proceso y sus hijos limpiamente y borra `data/zeroxcryp.pid`.
+- `./start-linux.sh restart`: detiene y vuelve a iniciar el servicio.
+- `./start-linux.sh status`: muestra estado, PID y respuesta de `/api/health`.
+- `./start-linux.sh logs`: sigue el registro con `tail -n 60 -f data/zeroxcryp.log`.
+- `./start-linux.sh admin`: ejecuta `scripts/admin_cli.py`.
+- `./start-linux.sh schema`: aplica o verifica `database/schema.sql` (`scripts/admin_cli.py --apply-schema`).
 
 Para publicar, asigna un dominio y configura TLS en un proxy; dirige el tráfico a `127.0.0.1:8000`. La APK requiere HTTPS. En desarrollo web puedes usar `http://localhost:8000`, que el navegador reconoce como contexto seguro local.
 
-MySQL inicializa las tablas usando `database/schema.sql` en el primer arranque en Docker y conserva los datos en el volumen `mysql_data`. Para usar una base MySQL existente (en Windows o Linux), ejecuta `database/schema.sql` una vez y configura `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` y `JWT_SECRET` en `.env`.
+Alternativa opcional con Docker: el archivo `docker-compose.yml` sigue disponible si prefieres levantar la API y MySQL 8.4 en contenedores (`docker compose up --build -d`), requiriendo `MYSQL_ROOT_PASSWORD` en `.env`. Para usar una base MySQL existente (en Windows o Linux), ejecuta `database/schema.sql` una vez (o `./start-linux.sh schema`) y configura `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`, `JWT_SECRET`, `VAULT_MASTER_KEY` y `APP_API_TOKEN` en `.env`.
 
 También se puede ejecutar manualmente sin lanzador:
 

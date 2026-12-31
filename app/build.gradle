@@ -2,16 +2,70 @@ plugins {
     id 'com.android.application'
 }
 
+def loadLocalProperties() {
+    def props = new Properties()
+    def localPropsFile = rootProject.file('local.properties')
+    if (localPropsFile.exists()) {
+        localPropsFile.withInputStream { props.load(it) }
+    }
+    return props
+}
+
+def loadAppApiToken() {
+    def props = loadLocalProperties()
+    def token = props.getProperty('APP_API_TOKEN', '').trim()
+    if (!token) {
+        def envFile = rootProject.file('.env')
+        if (envFile.exists()) {
+            envFile.eachLine('UTF-8') { line ->
+                def trimmed = line.trim()
+                if (trimmed && !trimmed.startsWith('#') && trimmed.contains('=')) {
+                    def idx = trimmed.indexOf('=')
+                    if (trimmed.substring(0, idx).trim() == 'APP_API_TOKEN') {
+                        def val = trimmed.substring(idx + 1).trim()
+                        if (val.length() >= 2 && ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))) {
+                            val = val.substring(1, val.length() - 1)
+                        }
+                        token = val
+                    }
+                }
+            }
+        }
+    }
+    return token
+}
+
+def loadApiBaseUrl() {
+    def fromProp = project.findProperty('apiBaseUrl')?.toString()?.trim()
+    if (fromProp) {
+        return fromProp
+    }
+    def props = loadLocalProperties()
+    def fromLocal = props.getProperty('api.baseUrl', '').trim()
+    if (fromLocal) {
+        return fromLocal
+    }
+    return 'http://10.0.2.2:8000'
+}
+
 android {
     namespace 'com.zeroxcryp'
-    compileSdk 35
+    compileSdk 34
+
+    buildFeatures {
+        buildConfig true
+    }
 
     defaultConfig {
         applicationId 'com.zeroxcryp'
         minSdk 26
-        targetSdk 35
+        targetSdk 34
         versionCode 10
         versionName '2.0.0'
+        def escapedApiBaseUrl = loadApiBaseUrl().replace('\\', '\\\\').replace('"', '\\"')
+        def escapedAppToken = loadAppApiToken().replace('\\', '\\\\').replace('"', '\\"')
+        buildConfigField "String", "API_BASE_URL", "\"${escapedApiBaseUrl}\""
+        buildConfigField "String", "APP_API_TOKEN", "\"${escapedAppToken}\""
     }
 
     compileOptions {

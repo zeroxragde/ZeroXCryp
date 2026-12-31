@@ -4,51 +4,257 @@ cd /d "%~dp0"
 
 set "MODE=%~1"
 set "EXTRA_ARG=%~2"
-if "%MODE%"=="" set "MODE=start"
+if "%MODE%"=="" (
+  if "%ZEROXCRYP_NONINTERACTIVE%"=="1" (
+    set "MODE=start"
+  ) else (
+    goto menu
+  )
+)
 if /i "%MODE%"=="--no-browser" (
   set "MODE=start"
   set "ZEROXCRYP_NO_BROWSER=1"
 )
 if /i "%EXTRA_ARG%"=="--no-browser" set "ZEROXCRYP_NO_BROWSER=1"
 
-if /i "%MODE%"=="stop" goto stop
-if /i "%MODE%"=="logs" goto logs
-if /i "%MODE%"=="status" goto status
-if /i "%MODE%"=="restart" goto restart
-if /i not "%MODE%"=="start" (
-  echo Uso: start-windows.bat [start^|restart^|stop^|status^|logs] [--no-browser]
-  call :maybe_pause
-  exit /b 2
+if /i "%MODE%"=="stop" goto cli_stop
+if /i "%MODE%"=="logs" goto cli_logs
+if /i "%MODE%"=="status" goto cli_status
+if /i "%MODE%"=="restart" goto cli_restart
+if /i "%MODE%"=="start" goto cli_start
+
+echo Uso: start-windows.bat [start^|restart^|stop^|status^|logs] [--no-browser]
+call :maybe_pause
+exit /b 2
+
+:cli_start
+call :do_start
+set "RC=%ERRORLEVEL%"
+if not "%RC%"=="0" call :maybe_pause
+exit /b %RC%
+
+:cli_restart
+call :do_stop
+call :do_start
+set "RC=%ERRORLEVEL%"
+if not "%RC%"=="0" call :maybe_pause
+exit /b %RC%
+
+:cli_stop
+call :do_stop
+exit /b %ERRORLEVEL%
+
+:cli_status
+call :do_status
+exit /b %ERRORLEVEL%
+
+:cli_logs
+call :do_logs
+exit /b %ERRORLEVEL%
+
+:menu
+set "ZEROXCRYP_INTERACTIVE_MENU=1"
+set "EMPTY_INPUTS=0"
+:menu_loop
+cls
+call :load_env_vars
+call :check_already_running
+set "STATUS_TEXT=Detenido"
+if "%ALREADY_RUNNING%"=="1" (
+  set "STATUS_TEXT=Activo ^(PID %APP_PID%^)"
+) else if "%PROCESS_ALIVE%"=="1" (
+  set "STATUS_TEXT=Proceso activo sin respuesta /api/health ^(PID %APP_PID%^)"
+) else if "%PORT_IN_USE%"=="1" (
+  set "STATUS_TEXT=Puerto %APP_PORT% ocupado sin respuesta /api/health ^(PID %APP_PID%^)"
 )
 
-:start
+echo ============================================================
+echo   ZeroXCryp - Panel de Control Windows
+echo ============================================================
+echo   Estado : %STATUS_TEXT%
+echo   URL    : http://%HEALTH_HOST%:%APP_PORT%
+echo   MySQL  : %MYSQL_HOST%:%MYSQL_PORT%/%MYSQL_DATABASE%
+echo ============================================================
+echo   1. Iniciar servidor ^(y abrir navegador si responde /api/health^)
+echo   2. Detener servidor
+echo   3. Reiniciar servidor
+echo   4. Estado del servidor y prueba de conexion MySQL
+echo   5. Ver logs en vivo
+echo   6. Abrir la web en el navegador
+echo   7. Gestion y recuperacion de usuarios
+echo   8. Aplicar/verificar esquema MySQL ^(database\schema.sql^)
+echo   0. Salir
+echo.
+set "MENU_CHOICE="
+set /p "MENU_CHOICE=Selecciona una opcion [0-8]: "
+
+if not defined MENU_CHOICE (
+  set /a EMPTY_INPUTS+=1
+  if %EMPTY_INPUTS% GEQ 3 goto menu_exit
+  goto menu_loop
+)
+set "EMPTY_INPUTS=0"
+
+setlocal EnableDelayedExpansion
+set "CHOICE=!MENU_CHOICE!"
+set "CHOICE=!CHOICE: =!"
+set "TARGET="
+if "!CHOICE!"=="1" set "TARGET=menu_start"
+if "!CHOICE!"=="2" set "TARGET=menu_stop"
+if "!CHOICE!"=="3" set "TARGET=menu_restart"
+if "!CHOICE!"=="4" set "TARGET=menu_status"
+if "!CHOICE!"=="5" set "TARGET=menu_logs"
+if "!CHOICE!"=="6" set "TARGET=menu_browser"
+if "!CHOICE!"=="7" set "TARGET=menu_admin"
+if "!CHOICE!"=="8" set "TARGET=menu_schema"
+if "!CHOICE!"=="0" set "TARGET=menu_exit"
+endlocal & set "MENU_TARGET=%TARGET%"
+
+if defined MENU_TARGET goto %MENU_TARGET%
+
+echo Opcion no valida.
+call :menu_pause
+goto menu_loop
+
+:menu_start
+echo.
+call :do_start
+echo.
+call :menu_pause
+goto menu_loop
+
+:menu_stop
+echo.
+call :do_stop
+echo.
+call :menu_pause
+goto menu_loop
+
+:menu_restart
+echo.
+call :do_stop
+call :do_start
+echo.
+call :menu_pause
+goto menu_loop
+
+:menu_status
+echo.
+call :do_status
+echo.
+call :ensure_env
+if not errorlevel 1 (
+  call :ensure_venv
+  if not errorlevel 1 (
+    ".venv\Scripts\python.exe" scripts\admin_cli.py --check-db
+  )
+)
+echo.
+call :menu_pause
+goto menu_loop
+
+:menu_logs
+echo.
+call :do_logs
+echo.
+call :menu_pause
+goto menu_loop
+
+:menu_browser
+echo.
+call :load_env_vars
+call :check_already_running
+if "%ALREADY_RUNNING%"=="1" (
+  echo Abriendo http://%HEALTH_HOST%:%APP_PORT% ...
+  start "" "http://%HEALTH_HOST%:%APP_PORT%"
+) else (
+  echo El servidor no esta respondiendo en http://%HEALTH_HOST%:%APP_PORT%.
+  echo Inicia primero con la opcion 1.
+)
+echo.
+call :menu_pause
+goto menu_loop
+
+:menu_admin
+echo.
 call :ensure_env
 if errorlevel 1 (
-  call :maybe_pause
-  exit /b 1
+  call :menu_pause
+  goto menu_loop
 )
+call :ensure_venv
+if errorlevel 1 (
+  call :menu_pause
+  goto menu_loop
+)
+".venv\Scripts\python.exe" scripts\admin_cli.py
+echo.
+call :menu_pause
+goto menu_loop
+
+:menu_schema
+echo.
+call :ensure_env
+if errorlevel 1 (
+  call :menu_pause
+  goto menu_loop
+)
+call :ensure_venv
+if errorlevel 1 (
+  call :menu_pause
+  goto menu_loop
+)
+".venv\Scripts\python.exe" scripts\admin_cli.py --apply-schema
+echo.
+call :menu_pause
+goto menu_loop
+
+:menu_exit
+call :load_env_vars
+call :check_already_running
+if "%ALREADY_RUNNING%"=="1" (
+  call :do_stop
+  exit /b 0
+)
+if "%PROCESS_ALIVE%"=="1" (
+  call :do_stop
+  exit /b 0
+)
+if "%PORT_IN_USE%"=="1" (
+  call :do_stop
+  exit /b 0
+)
+exit /b 0
+
+:do_start
+call :ensure_env
+if errorlevel 1 exit /b 1
 
 call :load_env_vars
 call :check_already_running
 if "%ALREADY_RUNNING%"=="1" (
-  echo ZeroXCryp ya esta en ejecucion en http://%HEALTH_HOST%:%APP_PORT%
+  echo ZeroXCryp ya esta en ejecucion ^(PID %APP_PID%^) en http://%HEALTH_HOST%:%APP_PORT%
   if not "%ZEROXCRYP_NO_BROWSER%"=="1" start "" "http://%HEALTH_HOST%:%APP_PORT%"
+  exit /b 0
+)
+if "%PROCESS_ALIVE%"=="1" (
+  echo Ya existe una instancia activa de ZeroXCryp ^(PID %APP_PID%^) en http://%HEALTH_HOST%:%APP_PORT%. No se iniciara una segunda instancia.
+  exit /b 0
+)
+if "%PORT_IN_USE%"=="1" (
+  echo El puerto %APP_PORT% ya esta en uso ^(PID %APP_PID%^) en http://%HEALTH_HOST%:%APP_PORT%. No se iniciara una segunda instancia.
   exit /b 0
 )
 
 call :ensure_venv
-if errorlevel 1 (
-  call :maybe_pause
-  exit /b 1
-)
+if errorlevel 1 exit /b 1
 
 if not exist "data" mkdir "data"
 
 echo Iniciando ZeroXCryp de forma nativa ^(MySQL en %MYSQL_HOST%:%MYSQL_PORT%/%MYSQL_DATABASE%^) en http://%HEALTH_HOST%:%APP_PORT% ...
-powershell.exe -NoProfile -Command "$py=(Resolve-Path '.venv\Scripts\python.exe').Path; $wd=(Get-Location).Path; $p=Start-Process -FilePath $py -ArgumentList '-m','uvicorn','api.main:app','--host',$env:APP_HOST,'--port',$env:APP_PORT -WorkingDirectory $wd -WindowStyle Hidden -RedirectStandardOutput 'data\zeroxcryp.out.log' -RedirectStandardError 'data\zeroxcryp.log' -PassThru; [IO.File]::WriteAllText('data\zeroxcryp.pid', [string]$p.Id, [Text.Encoding]::ASCII)"
+powershell.exe -InputFormat None -NoProfile -Command "$py=(Resolve-Path '.venv\Scripts\python.exe').Path; $wd=(Get-Location).Path; if ($env:ZEROXCRYP_INTERACTIVE_MENU -eq '1' -and $env:ZEROXCRYP_NONINTERACTIVE -ne '1') { $ppid=(Get-CimInstance Win32_Process -Filter \"ProcessId=$PID\" -ErrorAction SilentlyContinue).ParentProcessId; if ($ppid) { $env:ZEROXCRYP_PARENT_PID=[string]$ppid } } else { $env:ZEROXCRYP_PARENT_PID='' }; $p=Start-Process -FilePath $py -ArgumentList '-m','uvicorn','api.main:app','--host',$env:APP_HOST,'--port',$env:APP_PORT -WorkingDirectory $wd -WindowStyle Hidden -RedirectStandardOutput 'data\zeroxcryp.out.log' -RedirectStandardError 'data\zeroxcryp.log' -PassThru; [IO.File]::WriteAllText('data\zeroxcryp.pid', [string]$p.Id, [Text.Encoding]::ASCII)"
 if errorlevel 1 (
   echo No pude iniciar el servidor Python de ZeroXCryp.
-  call :maybe_pause
   exit /b 1
 )
 
@@ -78,9 +284,8 @@ exit /b 0
 
 :crashed
 echo El servidor se detuvo inesperadamente durante el arranque. Ultimas lineas del registro:
-if exist "data\zeroxcryp.log" powershell.exe -NoProfile -Command "Get-Content 'data\zeroxcryp.log' -Tail 30"
+if exist "data\zeroxcryp.log" powershell.exe -InputFormat None -NoProfile -Command "Get-Content 'data\zeroxcryp.log' -Tail 30"
 if exist "data\zeroxcryp.pid" del /f /q "data\zeroxcryp.pid" >nul 2>nul
-call :maybe_pause
 exit /b 1
 
 :not_ready
@@ -90,18 +295,9 @@ if "%LAST_HTTP%"=="503" (
 ) else (
   echo La API no respondio a tiempo. Revisa los registros con: start-windows.bat logs
 )
-call :maybe_pause
 exit /b 1
 
-:restart
-call :do_stop
-goto start
-
-:stop
-call :do_stop
-exit /b %ERRORLEVEL%
-
-:status
+:do_status
 call :load_env_vars
 call :check_already_running
 if "%ALREADY_RUNNING%"=="1" (
@@ -119,37 +315,61 @@ if "%PROCESS_ALIVE%"=="1" (
 echo ZeroXCryp no esta en ejecucion.
 exit /b 1
 
-:logs
+:do_logs
 if not exist "data\zeroxcryp.log" (
   echo Todavia no existe data\zeroxcryp.log. Inicia primero con: start-windows.bat
   exit /b 1
 )
-powershell.exe -NoProfile -Command "Get-Content 'data\zeroxcryp.log' -Tail 50 -Wait"
+powershell.exe -InputFormat None -NoProfile -Command "Get-Content 'data\zeroxcryp.log' -Tail 50 -Wait"
 exit /b %ERRORLEVEL%
 
 :do_stop
-if not exist "data\zeroxcryp.pid" (
-  echo ZeroXCryp no esta en ejecucion ^(no existe data\zeroxcryp.pid^).
-  exit /b 0
-)
+call :load_env_vars
+set "STOPPED_ANY=0"
+if not exist "data\zeroxcryp.pid" goto stop_check_port
 set "STOP_PID="
 set /p STOP_PID=<"data\zeroxcryp.pid"
-if defined STOP_PID (
-  tasklist /FI "PID eq %STOP_PID%" 2>nul | findstr /R "\<%STOP_PID%\>" >nul
-  if not errorlevel 1 (
-    taskkill /PID %STOP_PID% /T /F >nul 2>nul
-    echo ZeroXCryp detenido ^(PID %STOP_PID%^).
-  ) else (
-    echo El proceso registrado ^(PID %STOP_PID%^) ya no estaba activo.
-  )
+if not defined STOP_PID goto stop_del_pid
+tasklist /FI "PID eq %STOP_PID%" 2>nul | findstr /R "\<%STOP_PID%\>" >nul
+if not errorlevel 1 (
+  taskkill /PID %STOP_PID% /T /F >nul 2>nul
+  echo ZeroXCryp detenido ^(PID %STOP_PID%^).
+  set "STOPPED_ANY=1"
+) else (
+  echo El proceso registrado ^(PID %STOP_PID%^) ya no estaba activo.
 )
+:stop_del_pid
 del /f /q "data\zeroxcryp.pid" >nul 2>nul
+
+:stop_check_port
+for /f "usebackq delims=" %%P in (`powershell.exe -InputFormat None -NoProfile -Command "$pids = Get-NetTCPConnection -LocalPort %APP_PORT% -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique; if ($pids) { $pids }" 2^>nul`) do (
+  taskkill /PID %%P /T /F >nul 2>nul
+  echo Listener en puerto %APP_PORT% detenido ^(PID %%P^).
+  set "STOPPED_ANY=1"
+)
+
+for /f "usebackq delims=" %%P in (`powershell.exe -InputFormat None -NoProfile -Command "$procs = Get-CimInstance Win32_Process -Filter \"Name like 'python%%.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -match 'uvicorn' -and $_.CommandLine -match 'api\.main:app' }; if ($procs) { $procs | Select-Object -ExpandProperty ProcessId }" 2^>nul`) do (
+  taskkill /PID %%P /T /F >nul 2>nul
+  echo Proceso ZeroXCryp detenido ^(PID %%P^).
+  set "STOPPED_ANY=1"
+)
+
+if exist "data\zeroxcryp.pid" del /f /q "data\zeroxcryp.pid" >nul 2>nul
+
+set "REMAINING_CHECK="
+for /f "usebackq delims=" %%R in (`powershell.exe -InputFormat None -NoProfile -Command "$listen = Get-NetTCPConnection -LocalPort %APP_PORT% -State Listen -ErrorAction SilentlyContinue; $procs = Get-CimInstance Win32_Process -Filter \"Name like 'python%%.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -match 'uvicorn' -and $_.CommandLine -match 'api\.main:app' }; if ($listen -or $procs) { 'STILL_RUNNING' }" 2^>nul`) do set "REMAINING_CHECK=%%R"
+
+if "%REMAINING_CHECK%"=="STILL_RUNNING" (
+  echo Advertencia: aun quedan procesos o listeners de ZeroXCryp activos en el puerto %APP_PORT%.
+  exit /b 1
+)
+if "%STOPPED_ANY%"=="0" echo ZeroXCryp no esta en ejecucion.
 exit /b 0
 
 :ensure_env
 if not exist ".env" (
   echo Creando .env para Windows ^(API nativa Python + MySQL compartido^)...
-  powershell.exe -NoProfile -Command "$rng=[Security.Cryptography.RandomNumberGenerator]::Create(); $b=New-Object byte[] 48; $rng.GetBytes($b); $jwt=[Convert]::ToBase64String($b).TrimEnd('=').Replace('+','-').Replace('/','_'); [IO.File]::WriteAllLines('.env', @('MYSQL_HOST=127.0.0.1', 'MYSQL_PORT=3306', 'MYSQL_DATABASE=zeroxcryp', 'MYSQL_USER=zeroxcryp_app', 'MYSQL_PASSWORD=replace-with-your-mysql-password', ('JWT_SECRET=' + $jwt), 'APP_HOST=127.0.0.1', 'APP_PORT=8000'), [Text.Encoding]::ASCII); $rng.Dispose()"
+  powershell.exe -InputFormat None -NoProfile -Command "$rng=[Security.Cryptography.RandomNumberGenerator]::Create(); $b=New-Object byte[] 48; $rng.GetBytes($b); $jwt=[Convert]::ToBase64String($b).TrimEnd('=').Replace('+','-').Replace('/','_'); [IO.File]::WriteAllLines('.env', @('MYSQL_HOST=127.0.0.1', 'MYSQL_PORT=3306', 'MYSQL_DATABASE=zeroxcryp', 'MYSQL_USER=zeroxcryp_app', 'MYSQL_PASSWORD=replace-with-your-mysql-password', ('JWT_SECRET=' + $jwt), 'APP_HOST=127.0.0.1', 'APP_PORT=8000'), [Text.Encoding]::ASCII); $rng.Dispose()"
   if errorlevel 1 (
     echo No pude crear .env. Revisa que PowerShell este disponible.
     exit /b 1
@@ -191,16 +411,34 @@ exit /b 0
 :check_already_running
 set "ALREADY_RUNNING=0"
 set "PROCESS_ALIVE=0"
+set "PORT_IN_USE=0"
 set "APP_PID="
-if not exist "data\zeroxcryp.pid" exit /b 0
+set "PORT_PID="
+
+if not exist "data\zeroxcryp.pid" goto check_port_listen
 set /p APP_PID=<"data\zeroxcryp.pid"
-if not defined APP_PID exit /b 0
+if not defined APP_PID goto check_port_listen
 tasklist /FI "PID eq %APP_PID%" 2>nul | findstr /R "\<%APP_PID%\>" >nul
-if errorlevel 1 (
-  del /f /q "data\zeroxcryp.pid" >nul 2>nul
+if not errorlevel 1 (
+  set "PROCESS_ALIVE=1"
+) else (
+  set "APP_PID="
+)
+
+:check_port_listen
+for /f "usebackq delims=" %%P in (`powershell.exe -InputFormat None -NoProfile -Command "$c = Get-NetTCPConnection -LocalPort %APP_PORT% -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $c.OwningProcess }" 2^>nul`) do set "PORT_PID=%%P"
+if defined PORT_PID set "PORT_IN_USE=1"
+
+if "%PROCESS_ALIVE%"=="0" if "%PORT_IN_USE%"=="0" (
+  if exist "data\zeroxcryp.pid" del /f /q "data\zeroxcryp.pid" >nul 2>nul
   exit /b 0
 )
-set "PROCESS_ALIVE=1"
+
+if "%PROCESS_ALIVE%"=="0" if "%PORT_IN_USE%"=="1" (
+  if exist "data\zeroxcryp.pid" del /f /q "data\zeroxcryp.pid" >nul 2>nul
+  set "APP_PID=%PORT_PID%"
+)
+
 curl.exe --fail --silent "http://%HEALTH_HOST%:%APP_PORT%/api/health" >nul 2>nul
 if not errorlevel 1 set "ALREADY_RUNNING=1"
 exit /b 0
@@ -290,6 +528,12 @@ if exist ".venv\pyvenv.cfg" (
     )
   )
 )
+exit /b 0
+
+:menu_pause
+if "%ZEROXCRYP_NONINTERACTIVE%"=="1" exit /b 0
+set "_PAUSE_INPUT="
+set /p "_PAUSE_INPUT=Presiona Enter para continuar... "
 exit /b 0
 
 :maybe_pause
