@@ -2,30 +2,71 @@
 setlocal EnableExtensions
 cd /d "%~dp0"
 
-set "MODE=%~1"
-set "EXTRA_ARG=%~2"
+set "MODE="
+set "INVALID_ARG="
+if not defined ZEROXCRYP_BACKGROUND set "ZEROXCRYP_BACKGROUND=0"
+:parse_args
+if "%~1"=="" goto args_done
+if /i "%~1"=="--no-browser" (
+  set "ZEROXCRYP_NO_BROWSER=1"
+  shift
+  goto parse_args
+)
+if /i "%~1"=="--background" (
+  set "ZEROXCRYP_BACKGROUND=1"
+  shift
+  goto parse_args
+)
+if /i "%~1"=="--detach" (
+  set "ZEROXCRYP_BACKGROUND=1"
+  shift
+  goto parse_args
+)
+if not defined MODE (
+  set "MODE=%~1"
+) else (
+  set "INVALID_ARG=%~1"
+)
+shift
+goto parse_args
+:args_done
+
+if defined INVALID_ARG goto cli_usage
+
 if "%MODE%"=="" (
   if "%ZEROXCRYP_NONINTERACTIVE%"=="1" (
+    set "MODE=start"
+  ) else if "%ZEROXCRYP_BACKGROUND%"=="1" (
+    set "MODE=start"
+  ) else if "%ZEROXCRYP_NO_BROWSER%"=="1" (
     set "MODE=start"
   ) else (
     goto menu
   )
 )
-if /i "%MODE%"=="--no-browser" (
-  set "MODE=start"
-  set "ZEROXCRYP_NO_BROWSER=1"
-)
-if /i "%EXTRA_ARG%"=="--no-browser" set "ZEROXCRYP_NO_BROWSER=1"
 
-if /i "%MODE%"=="stop" goto cli_stop
-if /i "%MODE%"=="logs" goto cli_logs
-if /i "%MODE%"=="status" goto cli_status
+if /i "%MODE%"=="stop" goto cli_stop_check
+if /i "%MODE%"=="logs" goto cli_logs_check
+if /i "%MODE%"=="status" goto cli_status_check
 if /i "%MODE%"=="restart" goto cli_restart
 if /i "%MODE%"=="start" goto cli_start
 
-echo Uso: start-windows.bat [start^|restart^|stop^|status^|logs] [--no-browser]
+:cli_usage
+echo Uso: start-windows.bat [start^|restart^|stop^|status^|logs] [--background^|--detach] [--no-browser]
 call :maybe_pause
 exit /b 2
+
+:cli_stop_check
+if "%ZEROXCRYP_BACKGROUND%"=="1" goto cli_usage
+goto cli_stop
+
+:cli_logs_check
+if "%ZEROXCRYP_BACKGROUND%"=="1" goto cli_usage
+goto cli_logs
+
+:cli_status_check
+if "%ZEROXCRYP_BACKGROUND%"=="1" goto cli_usage
+goto cli_status
 
 :cli_start
 call :do_start
@@ -54,6 +95,7 @@ exit /b %ERRORLEVEL%
 
 :menu
 set "ZEROXCRYP_INTERACTIVE_MENU=1"
+set "ZEROXCRYP_BACKGROUND=0"
 set "EMPTY_INPUTS=0"
 :menu_loop
 cls
@@ -75,7 +117,7 @@ echo   Estado : %STATUS_TEXT%
 echo   URL    : http://%HEALTH_HOST%:%APP_PORT%
 echo   MySQL  : %MYSQL_HOST%:%MYSQL_PORT%/%MYSQL_DATABASE%
 echo ============================================================
-echo   1. Iniciar servidor ^(y abrir navegador si responde /api/health^)
+echo   1. Iniciar servidor en primer plano ^(logs en vivo, Ctrl+C para volver^)
 echo   2. Detener servidor
 echo   3. Reiniciar servidor
 echo   4. Estado del servidor y prueba de conexion MySQL
@@ -118,7 +160,7 @@ goto menu_loop
 
 :menu_start
 echo.
-call :do_start
+call :do_start_foreground
 echo.
 call :menu_pause
 goto menu_loop
@@ -133,7 +175,7 @@ goto menu_loop
 :menu_restart
 echo.
 call :do_stop
-call :do_start
+call :do_start_foreground
 echo.
 call :menu_pause
 goto menu_loop
@@ -227,6 +269,10 @@ if "%PORT_IN_USE%"=="1" (
 exit /b 0
 
 :do_start
+if "%ZEROXCRYP_BACKGROUND%"=="1" goto do_start_background
+goto do_start_foreground
+
+:do_start_foreground
 call :ensure_env
 if errorlevel 1 exit /b 1
 
@@ -251,8 +297,60 @@ if errorlevel 1 exit /b 1
 
 if not exist "data" mkdir "data"
 
-echo Iniciando ZeroXCryp de forma nativa ^(MySQL en %MYSQL_HOST%:%MYSQL_PORT%/%MYSQL_DATABASE%^) en http://%HEALTH_HOST%:%APP_PORT% ...
-powershell.exe -InputFormat None -NoProfile -Command "$py=(Resolve-Path '.venv\Scripts\python.exe').Path; $wd=(Get-Location).Path; if ($env:ZEROXCRYP_INTERACTIVE_MENU -eq '1' -and $env:ZEROXCRYP_NONINTERACTIVE -ne '1') { $ppid=(Get-CimInstance Win32_Process -Filter \"ProcessId=$PID\" -ErrorAction SilentlyContinue).ParentProcessId; if ($ppid) { $env:ZEROXCRYP_PARENT_PID=[string]$ppid } } else { $env:ZEROXCRYP_PARENT_PID='' }; $p=Start-Process -FilePath $py -ArgumentList '-m','uvicorn','api.main:app','--host',$env:APP_HOST,'--port',$env:APP_PORT -WorkingDirectory $wd -WindowStyle Hidden -RedirectStandardOutput 'data\zeroxcryp.out.log' -RedirectStandardError 'data\zeroxcryp.log' -PassThru; [IO.File]::WriteAllText('data\zeroxcryp.pid', [string]$p.Id, [Text.Encoding]::ASCII)"
+echo Iniciando ZeroXCryp en primer plano ^(%APP_HOST%:%APP_PORT%^). Pulsa Ctrl+C para detener y volver.
+echo URL   : http://%HEALTH_HOST%:%APP_PORT%
+echo MySQL : %MYSQL_HOST%:%MYSQL_PORT%/%MYSQL_DATABASE%
+echo ------------------------------------------------------------
+powershell.exe -InputFormat None -NoProfile -Command "$py=(Resolve-Path '.venv\Scripts\python.exe').Path; $wd=(Get-Location).Path; $env:ZEROXCRYP_PARENT_PID=''; $p=Start-Process -FilePath $py -ArgumentList '-m','uvicorn','api.main:app','--host',$env:APP_HOST,'--port',$env:APP_PORT -WorkingDirectory $wd -NoNewWindow -PassThru; $null=$p.Handle; [IO.File]::WriteAllText('data\zeroxcryp.pid', [string]$p.Id, [Text.Encoding]::ASCII); try { $p.WaitForExit(); exit $p.ExitCode } finally { if (-not $p.HasExited) { try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch {} }; if (Test-Path 'data\zeroxcryp.pid') { Remove-Item 'data\zeroxcryp.pid' -Force -ErrorAction SilentlyContinue } }"
+set "FG_RC=%ERRORLEVEL%"
+if exist "data\zeroxcryp.pid" del /f /q "data\zeroxcryp.pid" >nul 2>nul
+echo.
+echo ------------------------------------------------------------
+if "%ZEROXCRYP_INTERACTIVE_MENU%"=="1" (
+  echo Servidor detenido. Volviendo al menu...
+  exit /b 0
+)
+if "%FG_RC%"=="0" (
+  echo ZeroXCryp detenido limpiamente.
+  exit /b 0
+)
+if "%FG_RC%"=="-1073741510" (
+  echo ZeroXCryp detenido limpiamente.
+  exit /b 0
+)
+if "%FG_RC%"=="3221225786" (
+  echo ZeroXCryp detenido limpiamente.
+  exit /b 0
+)
+exit /b %FG_RC%
+
+:do_start_background
+call :ensure_env
+if errorlevel 1 exit /b 1
+
+call :load_env_vars
+call :check_already_running
+if "%ALREADY_RUNNING%"=="1" (
+  echo ZeroXCryp ya esta en ejecucion ^(PID %APP_PID%^) en http://%HEALTH_HOST%:%APP_PORT%
+  if not "%ZEROXCRYP_NO_BROWSER%"=="1" start "" "http://%HEALTH_HOST%:%APP_PORT%"
+  exit /b 0
+)
+if "%PROCESS_ALIVE%"=="1" (
+  echo Ya existe una instancia activa de ZeroXCryp ^(PID %APP_PID%^) en http://%HEALTH_HOST%:%APP_PORT%. No se iniciara una segunda instancia.
+  exit /b 0
+)
+if "%PORT_IN_USE%"=="1" (
+  echo El puerto %APP_PORT% ya esta en uso ^(PID %APP_PID%^) en http://%HEALTH_HOST%:%APP_PORT%. No se iniciara una segunda instancia.
+  exit /b 0
+)
+
+call :ensure_venv
+if errorlevel 1 exit /b 1
+
+if not exist "data" mkdir "data"
+
+echo Iniciando ZeroXCryp en segundo plano ^(--background, MySQL en %MYSQL_HOST%:%MYSQL_PORT%/%MYSQL_DATABASE%^) en http://%HEALTH_HOST%:%APP_PORT% ...
+powershell.exe -InputFormat None -NoProfile -Command "$py=(Resolve-Path '.venv\Scripts\python.exe').Path; $wd=(Get-Location).Path; $env:ZEROXCRYP_PARENT_PID=''; $p=Start-Process -FilePath $py -ArgumentList '-m','uvicorn','api.main:app','--host',$env:APP_HOST,'--port',$env:APP_PORT -WorkingDirectory $wd -WindowStyle Hidden -RedirectStandardOutput 'data\zeroxcryp.out.log' -RedirectStandardError 'data\zeroxcryp.log' -PassThru; [IO.File]::WriteAllText('data\zeroxcryp.pid', [string]$p.Id, [Text.Encoding]::ASCII)"
 if errorlevel 1 (
   echo No pude iniciar el servidor Python de ZeroXCryp.
   exit /b 1

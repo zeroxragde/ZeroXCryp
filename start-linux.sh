@@ -21,6 +21,7 @@ MYSQL_PORT="3306"
 MYSQL_DATABASE="zeroxcryp"
 
 NO_BROWSER=0
+BACKGROUND=0
 MENU_MODE=0
 MENU_STARTED_SERVER=0
 MENU_CLEANED_UP=0
@@ -40,7 +41,7 @@ Sin argumentos abre el menu interactivo (paridad con start-windows.bat),
 salvo que ZEROXCRYP_NONINTERACTIVE=1 (en ese caso ejecuta start).
 
 Comandos:
-  start      Inicia ZeroXCryp en segundo plano con nohup y espera /api/health
+  start      Inicia ZeroXCryp visible en primer plano (sin nohup salvo --background)
   run        Inicia ZeroXCryp en primer plano (ideal para servidor o systemd)
   stop       Detiene el proceso y sus hijos limpiamente y borra data/zeroxcryp.pid
   restart    Ejecuta stop seguido de start
@@ -50,8 +51,9 @@ Comandos:
   schema     Ejecuta .venv/bin/python scripts/admin_cli.py --apply-schema
 
 Opciones:
-  --no-browser  No intenta abrir el navegador con xdg-open al iniciar
-  -h, --help    Muestra esta ayuda
+  --background, --detach  Ejecuta en segundo plano con nohup (solo si se pide explicitamente)
+  --no-browser            No intenta abrir el navegador con xdg-open al iniciar
+  -h, --help              Muestra esta ayuda
 EOF
 }
 
@@ -704,7 +706,15 @@ check_single_instance_before_start() {
   return 0
 }
 
-do_start() {
+_fg_stop_pid() {
+  local fg_pid=""
+  fg_pid="$(read_pid_file || true)"
+  if [[ -n "$fg_pid" ]] && is_zeroxcryp_pid "$fg_pid"; then
+    kill -TERM "$fg_pid" 2>/dev/null || true
+  fi
+}
+
+do_start_foreground() {
   ensure_env || return 1
   load_app_config || return 1
 
@@ -719,59 +729,103 @@ do_start() {
   ensure_venv || return 1
   mkdir -p "$DATA_DIR"
 
-  local log_lines_before=0
-  if [[ -f "$LOG_FILE" ]]; then
-    log_lines_before="$(wc -l < "$LOG_FILE" 2>/dev/null | tr -d '[:space:]' || echo 0)"
-    [[ "$log_lines_before" =~ ^[0-9]+$ ]] || log_lines_before=0
+  local bind_label
+  bind_label="$(bind_mode_label)"
+  echo "Iniciando ZeroXCryp en primer plano (${APP_HOST}:${APP_PORT}). Pulsa Ctrl+C para detener y volver."
+  echo "URL  : http://${HEALTH_HOST}:${APP_PORT} (${bind_label})"
+  echo "MySQL: ${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DATABASE}"
+  echo "------------------------------------------------------------"
+
+  local fg_rc=0
+  local fg_interrupted=0
+  local fg_exit_code=0
+  local prev_int_trap prev_term_trap prev_hup_trap
+  prev_int_trap="$(trap -p INT || true)"
+  prev_term_trap="$(trap -p TERM || true)"
+  prev_hup_trap="$(trap -p HUP || true)"
+
+  trap 'fg_interrupted=1' INT
+  trap 'fg_interrupted=1; fg_exit_code=143; _fg_stop_pid' TERM
+  trap 'fg_interrupted=1; fg_exit_code=129; _fg_stop_pid' HUP
+
+  MENU_STARTED_SERVER=1
+  (
+    trap - INT TERM HUP
+    printf '%s\n' "${BASHPID:-$$}" > "$PID_FILE"
+    exec env -u ZEROXCRYP_PARENT_PID "$VENV_PY" -m uvicorn api.main:app --host "$APP_HOST" --port "$APP_PORT"
+  ) || fg_rc=$?
+
+  local leftover_pid=""
+  leftover_pid="$(read_pid_file || true)"
+  if [[ -n "$leftover_pid" ]] && is_zeroxcryp_pid "$leftover_pid"; then
+    stop_pid_tree "$leftover_pid"
   fi
+  rm -f "$PID_FILE"
+  MENU_STARTED_SERVER=0
+
+  if [[ -n "$prev_int_trap" ]]; then eval "$prev_int_trap"; else trap - INT; fi
+  if [[ -n "$prev_term_trap" ]]; then eval "$prev_term_trap"; else trap - TERM; fi
+  if [[ -n "$prev_hup_trap" ]]; then eval "$prev_hup_trap"; else trap - HUP; fi
+
+  if (( fg_exit_code != 0 )); then
+    exit "$fg_exit_code"
+  fi
+
+  echo
+  echo "------------------------------------------------------------"
+  if [[ "$MENU_MODE" -eq 1 ]]; then
+    if [[ "$fg_interrupted" -eq 1 || "$fg_rc" -eq 0 || "$fg_rc" -eq 130 ]]; then
+      echo "Servidor detenido. Volviendo al menu..."
+    else
+      echo "El servidor finalizo con codigo ${fg_rc}. Volviendo al menu..." >&2
+    fi
+    return 0
+  fi
+
+  if [[ "$fg_interrupted" -eq 1 || "$fg_rc" -eq 0 || "$fg_rc" -eq 130 ]]; then
+    echo "ZeroXCryp detenido limpiamente."
+    return 0
+  fi
+  return "$fg_rc"
+}
+
+do_start_background() {
+  ensure_env || return 1
+  load_app_config || return 1
+
+  local check_rc=0
+  check_single_instance_before_start || check_rc=$?
+  if [[ "$check_rc" -eq 10 ]]; then
+    return 0
+  elif [[ "$check_rc" -ne 0 ]]; then
+    return 1
+  fi
+
+  ensure_venv || return 1
+  mkdir -p "$DATA_DIR"
 
   local app_pid=""
   local bind_label
   bind_label="$(bind_mode_label)"
 
-  if [[ "$MENU_MODE" -eq 1 ]]; then
-    echo "Iniciando ZeroXCryp vinculado al menu (PID padre $$, bind ${APP_HOST}:${APP_PORT} [${bind_label}])..."
-    ZEROXCRYP_PARENT_PID="$$" "$VENV_PY" -m uvicorn api.main:app --host "$APP_HOST" --port "$APP_PORT" >> "$LOG_FILE" 2>&1 < /dev/null &
-    app_pid=$!
-    MENU_STARTED_SERVER=1
-  else
-    echo "Iniciando ZeroXCryp en segundo plano (bind ${APP_HOST}:${APP_PORT} [${bind_label}])..."
-    nohup env -u ZEROXCRYP_PARENT_PID "$VENV_PY" -m uvicorn api.main:app --host "$APP_HOST" --port "$APP_PORT" >> "$LOG_FILE" 2>&1 < /dev/null &
-    app_pid=$!
-    disown "$app_pid" 2>/dev/null || true
-  fi
+  echo "Iniciando ZeroXCryp en segundo plano (--background, bind ${APP_HOST}:${APP_PORT} [${bind_label}])..."
+  nohup env -u ZEROXCRYP_PARENT_PID "$VENV_PY" -m uvicorn api.main:app --host "$APP_HOST" --port "$APP_PORT" >> "$LOG_FILE" 2>&1 < /dev/null &
+  app_pid=$!
+  disown "$app_pid" 2>/dev/null || true
   printf '%s\n' "$app_pid" > "$PID_FILE"
 
   echo "Esperando a /api/health en http://${HEALTH_HOST}:${APP_PORT}/api/health ..."
   local last_code="000"
   local attempt
-  local cur_lines="$log_lines_before"
   for attempt in $(seq 1 15); do
-    if [[ "$MENU_MODE" -eq 1 && -f "$LOG_FILE" ]]; then
-      local next_lines
-      next_lines="$(wc -l < "$LOG_FILE" 2>/dev/null | tr -d '[:space:]' || echo "$cur_lines")"
-      if [[ "$next_lines" =~ ^[0-9]+$ ]] && (( next_lines > cur_lines )); then
-        tail -n "+$((cur_lines + 1))" "$LOG_FILE" 2>/dev/null || true
-        cur_lines="$next_lines"
-      fi
-    fi
-
     last_code="$(http_health_code)"
     last_code="${last_code//"$CR"/}"
-    if [[ "$MENU_MODE" -eq 1 ]]; then
-      echo "  [${attempt}/15] /api/health -> HTTP ${last_code}"
-    fi
     if [[ "$last_code" == "200" ]]; then
       echo "ZeroXCryp esta disponible en http://${HEALTH_HOST}:${APP_PORT} (PID ${app_pid})."
       echo "Bind: ${APP_HOST}:${APP_PORT} (${bind_label})."
-      if [[ "$MENU_MODE" -eq 1 ]]; then
-        echo "Vinculado al menu: si pulsas 0 (Salir) o cierras la terminal, el servidor se apagara limpiamente."
-      fi
       if [[ "$NO_BROWSER" -eq 0 ]]; then
         if has_gui_browser; then
           open_browser "http://${HEALTH_HOST}:${APP_PORT}" || true
-        elif [[ "$MENU_MODE" -eq 1 ]]; then
-          echo "Sin interfaz grafica (SSH/headless): abre http://${HEALTH_HOST}:${APP_PORT} desde tu navegador."
         fi
       fi
       return 0
@@ -782,7 +836,6 @@ do_start() {
         tail -n 30 "$LOG_FILE" >&2 || true
       fi
       rm -f "$PID_FILE"
-      MENU_STARTED_SERVER=0
       return 1
     fi
     sleep 2
@@ -797,25 +850,16 @@ do_start() {
   return 1
 }
 
-do_run() {
-  ensure_env || return 1
-  load_app_config || return 1
-
-  local check_rc=0
-  check_single_instance_before_start || check_rc=$?
-  if [[ "$check_rc" -eq 10 ]]; then
-    return 0
-  elif [[ "$check_rc" -ne 0 ]]; then
-    return 1
+do_start() {
+  if [[ "$BACKGROUND" -eq 1 ]]; then
+    do_start_background
+  else
+    do_start_foreground
   fi
+}
 
-  ensure_venv || return 1
-  mkdir -p "$DATA_DIR"
-
-  printf '%s\n' "$$" > "$PID_FILE"
-  echo "Iniciando ZeroXCryp en primer plano en http://${HEALTH_HOST}:${APP_PORT} (bind ${APP_HOST}:${APP_PORT} [$(bind_mode_label)])..."
-  unset ZEROXCRYP_PARENT_PID
-  exec "$VENV_PY" -m uvicorn api.main:app --host "$APP_HOST" --port "$APP_PORT"
+do_run() {
+  do_start_foreground
 }
 
 do_status() {
@@ -947,7 +991,7 @@ run_menu() {
     echo "  Bind   : ${APP_HOST}:${APP_PORT} (${bind_label})"
     echo "  MySQL  : ${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DATABASE}"
     echo "============================================================"
-    echo "  1. Iniciar servidor (y abrir navegador si responde /api/health)"
+    echo "  1. Iniciar servidor en primer plano (logs en vivo, Ctrl+C para volver)"
     echo "  2. Detener servidor"
     echo "  3. Reiniciar servidor"
     echo "  4. Estado del servidor y prueba de conexion MySQL"
@@ -978,7 +1022,7 @@ run_menu() {
     case "$menu_choice" in
       1)
         echo
-        do_start || true
+        do_start_foreground || true
         echo
         menu_pause
         ;;
@@ -993,7 +1037,7 @@ run_menu() {
         echo
         do_stop || true
         MENU_STARTED_SERVER=0
-        do_start || true
+        do_start_foreground || true
         echo
         menu_pause
         ;;
@@ -1069,6 +1113,9 @@ for arg in "$@"; do
     --no-browser)
       NO_BROWSER=1
       ;;
+    --background|--detach)
+      BACKGROUND=1
+      ;;
     -h|--help)
       usage
       exit 0
@@ -1085,7 +1132,7 @@ for arg in "$@"; do
 done
 
 if [[ -z "$mode" ]]; then
-  if [[ "${ZEROXCRYP_NONINTERACTIVE:-0}" == "1" || "$NO_BROWSER" -eq 1 ]]; then
+  if [[ "${ZEROXCRYP_NONINTERACTIVE:-0}" == "1" || "$NO_BROWSER" -eq 1 || "$BACKGROUND" -eq 1 ]]; then
     mode="start"
   else
     run_menu
@@ -1102,14 +1149,14 @@ case "$mode" in
     do_start
     ;;
   run)
-    if [[ "${#extra_args[@]}" -gt 0 ]]; then
+    if [[ "${#extra_args[@]}" -gt 0 || "$BACKGROUND" -eq 1 ]]; then
       usage >&2
       exit 2
     fi
     do_run
     ;;
   stop)
-    if [[ "${#extra_args[@]}" -gt 0 ]]; then
+    if [[ "${#extra_args[@]}" -gt 0 || "$BACKGROUND" -eq 1 ]]; then
       usage >&2
       exit 2
     fi
@@ -1124,25 +1171,33 @@ case "$mode" in
     do_start
     ;;
   status)
-    if [[ "${#extra_args[@]}" -gt 0 ]]; then
+    if [[ "${#extra_args[@]}" -gt 0 || "$BACKGROUND" -eq 1 ]]; then
       usage >&2
       exit 2
     fi
     do_status
     ;;
   logs)
-    if [[ "${#extra_args[@]}" -gt 0 ]]; then
+    if [[ "${#extra_args[@]}" -gt 0 || "$BACKGROUND" -eq 1 ]]; then
       usage >&2
       exit 2
     fi
     do_logs
     ;;
   admin)
+    if [[ "$BACKGROUND" -eq 1 ]]; then
+      usage >&2
+      exit 2
+    fi
     ensure_env || exit 1
     ensure_venv || exit 1
     exec "$VENV_PY" scripts/admin_cli.py "${extra_args[@]}"
     ;;
   schema)
+    if [[ "$BACKGROUND" -eq 1 ]]; then
+      usage >&2
+      exit 2
+    fi
     ensure_env || exit 1
     ensure_venv || exit 1
     exec "$VENV_PY" scripts/admin_cli.py --apply-schema "${extra_args[@]}"
