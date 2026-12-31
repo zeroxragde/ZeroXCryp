@@ -26,6 +26,7 @@ from pydantic import BaseModel, EmailStr, Field
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
+DOWNLOADS_APK_PATH = ROOT / "downloads" / "ZeroXCryp.apk"
 ANDROID_APK_PATH = ROOT / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
 LOCK_FILE = ROOT / "data" / "zeroxcryp.lock"
 PID_FILE = ROOT / "data" / "zeroxcryp.pid"
@@ -1132,15 +1133,23 @@ def delete_item(item_id: UUID, user_id: int = Depends(current_user)):
         connection.close()
 
 
-@app.get("/api/download/android", include_in_schema=False)
+def _resolve_android_apk_path() -> Path | None:
+    for candidate in (DOWNLOADS_APK_PATH, ANDROID_APK_PATH):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+@app.api_route("/api/download/android", methods=["GET", "HEAD"], include_in_schema=False)
 def download_android_apk():
-    if not ANDROID_APK_PATH.is_file():
+    apk_path = _resolve_android_apk_path()
+    if apk_path is None:
         raise HTTPException(
             status_code=404,
             detail="El archivo APK de Android no está disponible en el servidor.",
         )
     return FileResponse(
-        ANDROID_APK_PATH,
+        apk_path,
         media_type="application/vnd.android.package-archive",
         filename="ZeroXCryp.apk",
     )
