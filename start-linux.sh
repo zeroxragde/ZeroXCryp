@@ -16,18 +16,35 @@ LOG_FILE="${DATA_DIR}/zeroxcryp.log"
 APP_HOST="127.0.0.1"
 APP_PORT="8000"
 HEALTH_HOST="127.0.0.1"
+MYSQL_HOST="127.0.0.1"
+MYSQL_PORT="3306"
+MYSQL_DATABASE="zeroxcryp"
+
 NO_BROWSER=0
+MENU_MODE=0
+MENU_STARTED_SERVER=0
+MENU_CLEANED_UP=0
+CR=$'\r'
+
+STATE_CODE="stopped"
+STATE_PID=""
+STATE_HTTP_CODE="000"
+STATE_TEXT="Detenido"
+STATE_HAS_ZEROXCRYP=0
 
 usage() {
   cat <<'EOF'
 Uso: ./start-linux.sh [comando] [opciones]
 
+Sin argumentos abre el menu interactivo (paridad con start-windows.bat),
+salvo que ZEROXCRYP_NONINTERACTIVE=1 (en ese caso ejecuta start).
+
 Comandos:
-  start      Inicia ZeroXCryp en segundo plano con nohup y espera /api/health (por defecto)
+  start      Inicia ZeroXCryp en segundo plano con nohup y espera /api/health
   run        Inicia ZeroXCryp en primer plano (ideal para servidor o systemd)
   stop       Detiene el proceso y sus hijos limpiamente y borra data/zeroxcryp.pid
   restart    Ejecuta stop seguido de start
-  status     Muestra si esta activo, el PID y el resultado de /api/health
+  status     Muestra si esta activo, el PID, bind, MySQL y /api/health
   logs       Muestra tail -n 60 -f data/zeroxcryp.log
   admin      Ejecuta .venv/bin/python scripts/admin_cli.py
   schema     Ejecuta .venv/bin/python scripts/admin_cli.py --apply-schema
@@ -42,14 +59,15 @@ require_python3() {
   if ! command -v python3 >/dev/null 2>&1; then
     echo "No encontre python3. En Debian/Ubuntu instala con:" >&2
     echo "  sudo apt update && sudo apt install -y python3 python3-venv python3-pip" >&2
-    exit 1
+    return 1
   fi
   if ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
     local py_ver
     py_ver="$(python3 -c 'import sys; print(".".join(map(str, sys.version_info[:3])))' 2>/dev/null || echo "desconocida")"
     echo "Se requiere Python 3.10 o superior (encontrado: ${py_ver})." >&2
-    exit 1
+    return 1
   fi
+  return 0
 }
 
 print_venv_apt_hint() {
@@ -58,7 +76,7 @@ print_venv_apt_hint() {
 }
 
 ensure_env() {
-  require_python3
+  require_python3 || return 1
   if [[ ! -f "$ENV_FILE" ]]; then
     umask 077
     python3 - "$ENV_FILE" <<'PY'
@@ -80,6 +98,9 @@ lines = [
     f"VAULT_MASTER_KEY={secrets.token_urlsafe(36)}",
     f"APP_API_TOKEN={secrets.token_urlsafe(36)}",
     "",
+    "# Bind del servidor FastAPI/uvicorn:",
+    "# - 127.0.0.1: solo local / reverse proxy nativo en el mismo host (Nginx, Caddy, systemd)",
+    "# - 0.0.0.0: todas las interfaces / reverse proxy en Docker o host externo (evita 502 por conexion rechazada)",
     "APP_HOST=127.0.0.1",
     "APP_PORT=8000",
     "",
@@ -88,7 +109,7 @@ env_path.write_text("\n".join(lines), encoding="utf-8")
 PY
     echo "Cree ${ENV_FILE} con JWT_SECRET, VAULT_MASTER_KEY y APP_API_TOKEN aleatorios."
     echo "Configura MYSQL_HOST, MYSQL_USER y MYSQL_PASSWORD en ${ENV_FILE} y vuelve a iniciar." >&2
-    exit 1
+    return 1
   fi
 
   python3 - "$ENV_FILE" <<'PY'
@@ -145,10 +166,16 @@ PY
 load_app_config() {
   APP_HOST="127.0.0.1"
   APP_PORT="8000"
+  MYSQL_HOST="127.0.0.1"
+  MYSQL_PORT="3306"
+  MYSQL_DATABASE="zeroxcryp"
   if [[ -f "$ENV_FILE" ]] && command -v python3 >/dev/null 2>&1; then
-    local cfg_host cfg_port
-    read -r cfg_host cfg_port < <(
-      python3 - "$ENV_FILE" <<'PY'
+    local -a cfg_lines=()
+    local line
+    while IFS= read -r line; do
+      cfg_lines+=("${line//"$CR"/}")
+    done < <(
+      python3 - "$ENV_FILE" <<'PY' | tr -d '\r'
 import sys
 from pathlib import Path
 
@@ -166,28 +193,53 @@ for raw_line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines
     if key:
         values[key] = value
 
-host = (values.get("APP_HOST") or "127.0.0.1").strip() or "127.0.0.1"
-port = (values.get("APP_PORT") or "8000").strip() or "8000"
-print(host, port)
+def get(name: str, default: str) -> str:
+    return (values.get(name) or default).strip() or default
+
+print(get("APP_HOST", "127.0.0.1"))
+print(get("APP_PORT", "8000"))
+print(get("MYSQL_HOST", "127.0.0.1"))
+print(get("MYSQL_PORT", "3306"))
+print(get("MYSQL_DATABASE", "zeroxcryp"))
 PY
     ) || true
-    [[ -n "${cfg_host:-}" ]] && APP_HOST="${cfg_host%$'\r'}"
-    [[ -n "${cfg_port:-}" ]] && APP_PORT="${cfg_port%$'\r'}"
+    if [[ "${#cfg_lines[@]}" -ge 5 ]]; then
+      APP_HOST="${cfg_lines[0]}"
+      APP_PORT="${cfg_lines[1]}"
+      MYSQL_HOST="${cfg_lines[2]}"
+      MYSQL_PORT="${cfg_lines[3]}"
+      MYSQL_DATABASE="${cfg_lines[4]}"
+    fi
   fi
 
   if ! [[ "$APP_PORT" =~ ^[0-9]+$ ]] || (( APP_PORT < 1 || APP_PORT > 65535 )); then
     echo "APP_PORT invalido en ${ENV_FILE}. Debe ser un numero entre 1 y 65535." >&2
-    exit 1
+    return 1
   fi
 
   HEALTH_HOST="$APP_HOST"
   if [[ "$HEALTH_HOST" == "0.0.0.0" || "$HEALTH_HOST" == "::" || "$HEALTH_HOST" == "[::]" ]]; then
     HEALTH_HOST="127.0.0.1"
   fi
+  return 0
+}
+
+bind_mode_label() {
+  case "$APP_HOST" in
+    127.0.0.1|localhost|::1|"[::1]")
+      printf '%s' "solo local"
+      ;;
+    0.0.0.0|::|"[::]")
+      printf '%s' "todas las interfaces / proxy externo"
+      ;;
+    *)
+      printf '%s' "interfaz especifica"
+      ;;
+  esac
 }
 
 ensure_venv() {
-  require_python3
+  require_python3 || return 1
 
   local need_create=0
   if [[ ! -x "$VENV_PY" ]]; then
@@ -199,19 +251,19 @@ ensure_venv() {
   if [[ "$need_create" -eq 1 ]]; then
     if ! python3 -c 'import venv, ensurepip' >/dev/null 2>&1; then
       print_venv_apt_hint
-      exit 1
+      return 1
     fi
     echo "Creando entorno virtual ${VENV_DIR}..."
     if ! python3 -m venv "$VENV_DIR"; then
       print_venv_apt_hint
-      exit 1
+      return 1
     fi
   fi
 
   if ! "$VENV_PY" -m pip --version >/dev/null 2>&1; then
     print_venv_apt_hint
     echo "Si ya existe una carpeta ${VENV_DIR} incompleta, eliminala (rm -rf ${VENV_DIR}) y reintenta." >&2
-    exit 1
+    return 1
   fi
 
   local current_hash=""
@@ -227,7 +279,7 @@ p = Path(sys.argv[1])
 print(hashlib.sha256(p.read_bytes()).hexdigest())
 PY
   )"
-  current_hash="${current_hash//$'\r'/}"
+  current_hash="${current_hash//"$CR"/}"
 
   if [[ -f "$REQ_STAMP" ]]; then
     saved_hash="$(tr -d '[:space:]' < "$REQ_STAMP" || true)"
@@ -241,9 +293,10 @@ PY
 
   if [[ "$need_install" -eq 1 ]]; then
     echo "Instalando dependencias de ${REQ_FILE} en ${VENV_DIR}..."
-    "$VENV_PY" -m pip install -r "$REQ_FILE"
+    "$VENV_PY" -m pip install -r "$REQ_FILE" || return 1
     printf '%s\n' "$current_hash" > "$REQ_STAMP"
   fi
+  return 0
 }
 
 read_pid_file() {
@@ -279,6 +332,7 @@ find_orphan_pids() {
   if [[ ! -d /proc ]]; then
     return 0
   fi
+  command -v python3 >/dev/null 2>&1 || return 0
   python3 - "$script_dir" "$$" <<'PY'
 import os
 import sys
@@ -287,6 +341,8 @@ from pathlib import Path
 repo_dir = os.path.realpath(sys.argv[1])
 self_pid = int(sys.argv[2])
 proc = Path("/proc")
+if not proc.is_dir():
+    raise SystemExit(0)
 for entry in proc.iterdir():
     if not entry.name.isdigit():
         continue
@@ -314,7 +370,10 @@ from pathlib import Path
 
 root = int(sys.argv[1])
 children: dict[int, list[int]] = {}
-for entry in Path("/proc").iterdir():
+proc = Path("/proc")
+if not proc.is_dir():
+    raise SystemExit(0)
+for entry in proc.iterdir():
     if not entry.name.isdigit():
         continue
     try:
@@ -454,16 +513,81 @@ PY
   fi
 }
 
+has_gui_browser() {
+  [[ -n "${DISPLAY:-}" || -n "${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null 2>&1
+}
+
 open_browser() {
   local url="$1"
   if [[ "$NO_BROWSER" -eq 1 ]]; then
     return 0
   fi
-  if [[ -n "${DISPLAY:-}" || -n "${WAYLAND_DISPLAY:-}" ]]; then
-    if command -v xdg-open >/dev/null 2>&1; then
-      xdg-open "$url" >/dev/null 2>&1 &
+  if has_gui_browser; then
+    xdg-open "$url" >/dev/null 2>&1 &
+    return 0
+  fi
+  return 1
+}
+
+get_server_state() {
+  STATE_CODE="stopped"
+  STATE_PID=""
+  STATE_HTTP_CODE="000"
+  STATE_TEXT="Detenido"
+  STATE_HAS_ZEROXCRYP=0
+
+  local pid=""
+  if [[ -f "$PID_FILE" ]]; then
+    pid="$(read_pid_file)"
+    if [[ -n "$pid" ]] && is_zeroxcryp_pid "$pid"; then
+      STATE_PID="$pid"
+      STATE_HAS_ZEROXCRYP=1
     fi
   fi
+
+  if [[ "$STATE_HAS_ZEROXCRYP" -eq 0 ]]; then
+    local orphan_pid
+    orphan_pid="$(find_orphan_pids | head -n 1 || true)"
+    if [[ -n "$orphan_pid" ]] && is_zeroxcryp_pid "$orphan_pid"; then
+      STATE_PID="$orphan_pid"
+      STATE_HAS_ZEROXCRYP=1
+    fi
+  fi
+
+  local port_busy=0
+  if is_port_busy "$HEALTH_HOST" "$APP_PORT"; then
+    port_busy=1
+  fi
+
+  if [[ "$STATE_HAS_ZEROXCRYP" -eq 1 ]]; then
+    STATE_HTTP_CODE="$(http_health_code)"
+    STATE_HTTP_CODE="${STATE_HTTP_CODE//"$CR"/}"
+    if [[ "$STATE_HTTP_CODE" == "200" ]]; then
+      STATE_CODE="running"
+      STATE_TEXT="ACTIVO (PID ${STATE_PID})"
+    else
+      STATE_CODE="alive_unhealthy"
+      STATE_TEXT="Proceso activo sin respuesta /api/health (PID ${STATE_PID}, HTTP ${STATE_HTTP_CODE})"
+    fi
+    return 0
+  fi
+
+  if [[ "$port_busy" -eq 1 ]]; then
+    STATE_HTTP_CODE="$(http_health_code)"
+    STATE_HTTP_CODE="${STATE_HTTP_CODE//"$CR"/}"
+    if [[ "$STATE_HTTP_CODE" == "200" ]]; then
+      STATE_CODE="running"
+      STATE_TEXT="ACTIVO en puerto ${APP_PORT} (sin PID en ${PID_FILE})"
+    else
+      STATE_CODE="port_busy"
+      STATE_TEXT="Puerto ${APP_PORT} ocupado sin respuesta /api/health (HTTP ${STATE_HTTP_CODE})"
+    fi
+    return 0
+  fi
+
+  STATE_CODE="stopped"
+  STATE_TEXT="DETENIDO"
+  return 0
 }
 
 stop_pid_tree() {
@@ -506,7 +630,7 @@ stop_pid_tree() {
 }
 
 do_stop() {
-  load_app_config
+  load_app_config || return 1
   local stopped_any=0
   local pid=""
 
@@ -547,6 +671,7 @@ do_stop() {
   if [[ "$stopped_any" -eq 0 ]]; then
     echo "ZeroXCryp no esta en ejecucion."
   fi
+  return 0
 }
 
 check_single_instance_before_start() {
@@ -556,9 +681,10 @@ check_single_instance_before_start() {
     if [[ -n "$pid" ]] && is_zeroxcryp_pid "$pid"; then
       local code
       code="$(http_health_code)"
+      code="${code//"$CR"/}"
       if [[ "$code" == "200" ]]; then
         echo "ZeroXCryp ya esta en ejecucion (PID ${pid}) en http://${HEALTH_HOST}:${APP_PORT}"
-        open_browser "http://${HEALTH_HOST}:${APP_PORT}"
+        open_browser "http://${HEALTH_HOST}:${APP_PORT}" || true
         return 10
       fi
       echo "Ya existe una instancia activa de ZeroXCryp (PID ${pid}), pero /api/health responde HTTP ${code}." >&2
@@ -579,8 +705,8 @@ check_single_instance_before_start() {
 }
 
 do_start() {
-  ensure_env
-  load_app_config
+  ensure_env || return 1
+  load_app_config || return 1
 
   local check_rc=0
   check_single_instance_before_start || check_rc=$?
@@ -590,25 +716,64 @@ do_start() {
     return 1
   fi
 
-  ensure_venv
+  ensure_venv || return 1
   mkdir -p "$DATA_DIR"
 
-  echo "Iniciando ZeroXCryp en segundo plano (${APP_HOST}:${APP_PORT})..."
-  nohup "$VENV_PY" -m uvicorn api.main:app --host "$APP_HOST" --port "$APP_PORT" >> "$LOG_FILE" 2>&1 < /dev/null &
-  local app_pid=$!
+  local log_lines_before=0
+  if [[ -f "$LOG_FILE" ]]; then
+    log_lines_before="$(wc -l < "$LOG_FILE" 2>/dev/null | tr -d '[:space:]' || echo 0)"
+    [[ "$log_lines_before" =~ ^[0-9]+$ ]] || log_lines_before=0
+  fi
+
+  local app_pid=""
+  local bind_label
+  bind_label="$(bind_mode_label)"
+
+  if [[ "$MENU_MODE" -eq 1 ]]; then
+    echo "Iniciando ZeroXCryp vinculado al menu (PID padre $$, bind ${APP_HOST}:${APP_PORT} [${bind_label}])..."
+    ZEROXCRYP_PARENT_PID="$$" "$VENV_PY" -m uvicorn api.main:app --host "$APP_HOST" --port "$APP_PORT" >> "$LOG_FILE" 2>&1 < /dev/null &
+    app_pid=$!
+    MENU_STARTED_SERVER=1
+  else
+    echo "Iniciando ZeroXCryp en segundo plano (bind ${APP_HOST}:${APP_PORT} [${bind_label}])..."
+    nohup env -u ZEROXCRYP_PARENT_PID "$VENV_PY" -m uvicorn api.main:app --host "$APP_HOST" --port "$APP_PORT" >> "$LOG_FILE" 2>&1 < /dev/null &
+    app_pid=$!
+    disown "$app_pid" 2>/dev/null || true
+  fi
   printf '%s\n' "$app_pid" > "$PID_FILE"
 
   echo "Esperando a /api/health en http://${HEALTH_HOST}:${APP_PORT}/api/health ..."
   local last_code="000"
   local attempt
+  local cur_lines="$log_lines_before"
   for attempt in $(seq 1 15); do
+    if [[ "$MENU_MODE" -eq 1 && -f "$LOG_FILE" ]]; then
+      local next_lines
+      next_lines="$(wc -l < "$LOG_FILE" 2>/dev/null | tr -d '[:space:]' || echo "$cur_lines")"
+      if [[ "$next_lines" =~ ^[0-9]+$ ]] && (( next_lines > cur_lines )); then
+        tail -n "+$((cur_lines + 1))" "$LOG_FILE" 2>/dev/null || true
+        cur_lines="$next_lines"
+      fi
+    fi
+
     last_code="$(http_health_code)"
+    last_code="${last_code//"$CR"/}"
+    if [[ "$MENU_MODE" -eq 1 ]]; then
+      echo "  [${attempt}/15] /api/health -> HTTP ${last_code}"
+    fi
     if [[ "$last_code" == "200" ]]; then
       echo "ZeroXCryp esta disponible en http://${HEALTH_HOST}:${APP_PORT} (PID ${app_pid})."
-      if [[ "$APP_HOST" == "0.0.0.0" ]]; then
-        echo "Escuchando en todas las interfaces (0.0.0.0:${APP_PORT})."
+      echo "Bind: ${APP_HOST}:${APP_PORT} (${bind_label})."
+      if [[ "$MENU_MODE" -eq 1 ]]; then
+        echo "Vinculado al menu: si pulsas 0 (Salir) o cierras la terminal, el servidor se apagara limpiamente."
       fi
-      open_browser "http://${HEALTH_HOST}:${APP_PORT}"
+      if [[ "$NO_BROWSER" -eq 0 ]]; then
+        if has_gui_browser; then
+          open_browser "http://${HEALTH_HOST}:${APP_PORT}" || true
+        elif [[ "$MENU_MODE" -eq 1 ]]; then
+          echo "Sin interfaz grafica (SSH/headless): abre http://${HEALTH_HOST}:${APP_PORT} desde tu navegador."
+        fi
+      fi
       return 0
     fi
     if ! is_pid_alive "$app_pid"; then
@@ -617,23 +782,24 @@ do_start() {
         tail -n 30 "$LOG_FILE" >&2 || true
       fi
       rm -f "$PID_FILE"
+      MENU_STARTED_SERVER=0
       return 1
     fi
     sleep 2
   done
 
   if [[ "$last_code" == "503" ]]; then
-    echo "La API arranco en http://${HEALTH_HOST}:${APP_PORT} (PID ${app_pid}), pero no pudo conectar a MySQL." >&2
-    echo "Verifica que el servicio MySQL este activo, aplica el esquema con './start-linux.sh schema' y revisa MYSQL_HOST/MYSQL_PORT/MYSQL_DATABASE/MYSQL_USER/MYSQL_PASSWORD en .env." >&2
+    echo "La API arranco en http://${HEALTH_HOST}:${APP_PORT} (PID ${app_pid}), pero no pudo conectar a MySQL (${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DATABASE})." >&2
+    echo "Verifica que el servicio MySQL este activo, aplica el esquema con './start-linux.sh schema' (u opcion 8) y revisa MYSQL_* en .env." >&2
   else
-    echo "La API no respondio HTTP 200 en /api/health (ultimo codigo: ${last_code}). Revisa los logs con: ./start-linux.sh logs" >&2
+    echo "La API no respondio HTTP 200 en /api/health (ultimo codigo: ${last_code}). Revisa los logs con: ./start-linux.sh logs (u opcion 5)." >&2
   fi
   return 1
 }
 
 do_run() {
-  ensure_env
-  load_app_config
+  ensure_env || return 1
+  load_app_config || return 1
 
   local check_rc=0
   check_single_instance_before_start || check_rc=$?
@@ -643,52 +809,40 @@ do_run() {
     return 1
   fi
 
-  ensure_venv
+  ensure_venv || return 1
   mkdir -p "$DATA_DIR"
 
   printf '%s\n' "$$" > "$PID_FILE"
-  echo "Iniciando ZeroXCryp en primer plano en http://${HEALTH_HOST}:${APP_PORT} (bind ${APP_HOST}:${APP_PORT})..."
+  echo "Iniciando ZeroXCryp en primer plano en http://${HEALTH_HOST}:${APP_PORT} (bind ${APP_HOST}:${APP_PORT} [$(bind_mode_label)])..."
+  unset ZEROXCRYP_PARENT_PID
   exec "$VENV_PY" -m uvicorn api.main:app --host "$APP_HOST" --port "$APP_PORT"
 }
 
 do_status() {
-  load_app_config
-  local pid=""
-  local pid_alive=0
+  load_app_config || return 1
+  get_server_state
 
-  if [[ -f "$PID_FILE" ]]; then
-    pid="$(read_pid_file)"
-    if [[ -n "$pid" ]] && is_zeroxcryp_pid "$pid"; then
-      pid_alive=1
-    fi
-  fi
+  local bind_label
+  bind_label="$(bind_mode_label)"
 
-  local port_busy=0
-  if is_port_busy "$HEALTH_HOST" "$APP_PORT"; then
-    port_busy=1
-  fi
+  echo "URL   : http://${HEALTH_HOST}:${APP_PORT}"
+  echo "Bind  : ${APP_HOST}:${APP_PORT} (${bind_label})"
+  echo "MySQL : ${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DATABASE}"
 
-  if [[ "$pid_alive" -eq 0 && "$port_busy" -eq 0 ]]; then
-    echo "ZeroXCryp no esta en ejecucion."
+  if [[ "$STATE_CODE" == "stopped" ]]; then
+    echo "Estado: DETENIDO"
     return 1
   fi
 
-  local code body
-  code="$(http_health_code)"
-  code="${code//$'\r'/}"
+  local body
   body="$(http_health_body)"
+  echo "Estado: ${STATE_TEXT}"
+  echo "/api/health -> HTTP ${STATE_HTTP_CODE}${body:+ ${body}}"
 
-  if [[ "$pid_alive" -eq 1 ]]; then
-    echo "ZeroXCryp activo (PID ${pid}) en http://${HEALTH_HOST}:${APP_PORT}"
-  else
-    echo "Puerto ${APP_PORT} ocupado (sin PID valido en ${PID_FILE}) en http://${HEALTH_HOST}:${APP_PORT}"
-  fi
-  echo "/api/health -> HTTP ${code}${body:+ ${body}}"
-
-  if [[ "$code" == "200" ]]; then
+  if [[ "$STATE_HTTP_CODE" == "200" ]]; then
     return 0
   fi
-  if [[ "$code" == "503" ]]; then
+  if [[ "$STATE_HTTP_CODE" == "503" ]]; then
     echo "La API esta activa, pero no puede conectar a MySQL. Verifica MySQL y las variables MYSQL_* en .env." >&2
   fi
   return 1
@@ -697,12 +851,216 @@ do_status() {
 do_logs() {
   if [[ ! -f "$LOG_FILE" ]]; then
     echo "Todavia no existe ${LOG_FILE}. Inicia primero con: ./start-linux.sh start" >&2
-    exit 1
+    return 1
   fi
   exec tail -n 60 -f "$LOG_FILE"
 }
 
-mode="start"
+do_logs_menu() {
+  if [[ ! -f "$LOG_FILE" ]]; then
+    echo "Todavia no existe ${LOG_FILE}. Inicia primero con la opcion 1."
+    return 0
+  fi
+  echo "Mostrando logs en vivo de ${LOG_FILE} (pulsa Ctrl+C para volver al menu)..."
+  echo "------------------------------------------------------------"
+  local prev_int_trap
+  prev_int_trap="$(trap -p INT || true)"
+  trap ':' INT
+  (
+    trap - INT
+    exec tail -n 60 -f "$LOG_FILE"
+  ) || true
+  if [[ -n "$prev_int_trap" ]]; then
+    eval "$prev_int_trap"
+  else
+    trap - INT
+  fi
+  echo
+  echo "------------------------------------------------------------"
+  echo "Volviendo al menu..."
+  return 0
+}
+
+menu_pause() {
+  if [[ "${ZEROXCRYP_NONINTERACTIVE:-0}" == "1" || ! -t 0 ]]; then
+    return 0
+  fi
+  read -r -p "Presiona Enter para continuar... " _ || true
+}
+
+should_stop_on_menu_exit() {
+  if [[ "$MENU_STARTED_SERVER" -eq 1 ]]; then
+    return 0
+  fi
+  local pid=""
+  if [[ -f "$PID_FILE" ]]; then
+    pid="$(read_pid_file)"
+    if [[ -n "$pid" ]] && is_zeroxcryp_pid "$pid"; then
+      return 0
+    fi
+  fi
+  local orphan_pid
+  orphan_pid="$(find_orphan_pids | head -n 1 || true)"
+  if [[ -n "$orphan_pid" ]] && is_zeroxcryp_pid "$orphan_pid"; then
+    return 0
+  fi
+  return 1
+}
+
+menu_cleanup() {
+  if [[ "${MENU_CLEANED_UP:-0}" -eq 1 ]]; then
+    return 0
+  fi
+  MENU_CLEANED_UP=1
+  if should_stop_on_menu_exit; then
+    echo
+    echo "Deteniendo servidor ZeroXCryp antes de salir..."
+    do_stop || true
+  fi
+}
+
+run_menu() {
+  MENU_MODE=1
+  MENU_STARTED_SERVER=0
+  MENU_CLEANED_UP=0
+  local empty_inputs=0
+
+  trap 'menu_cleanup' EXIT
+  trap 'menu_cleanup; exit 129' HUP
+  trap 'menu_cleanup; exit 143' TERM
+  trap 'echo; echo "Usa la opcion 0 para salir limpiamente."' INT
+
+  while true; do
+    if [[ -t 1 ]]; then
+      clear 2>/dev/null || true
+    fi
+    load_app_config || true
+    get_server_state
+    local bind_label
+    bind_label="$(bind_mode_label)"
+
+    echo "============================================================"
+    echo "  ZeroXCryp - Panel de Control Linux"
+    echo "============================================================"
+    echo "  Estado : ${STATE_TEXT}"
+    echo "  URL    : http://${HEALTH_HOST}:${APP_PORT}"
+    echo "  Bind   : ${APP_HOST}:${APP_PORT} (${bind_label})"
+    echo "  MySQL  : ${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DATABASE}"
+    echo "============================================================"
+    echo "  1. Iniciar servidor (y abrir navegador si responde /api/health)"
+    echo "  2. Detener servidor"
+    echo "  3. Reiniciar servidor"
+    echo "  4. Estado del servidor y prueba de conexion MySQL"
+    echo "  5. Ver logs en vivo"
+    echo "  6. Abrir la web en el navegador"
+    echo "  7. Gestion y recuperacion de usuarios"
+    echo "  8. Aplicar/verificar esquema MySQL (database/schema.sql)"
+    echo "  0. Salir"
+    echo
+
+    local menu_choice=""
+    if ! IFS= read -r -p "Selecciona una opcion [0-8]: " menu_choice; then
+      echo
+      exit 0
+    fi
+    menu_choice="${menu_choice%"$CR"}"
+    menu_choice="${menu_choice//[[:space:]]/}"
+
+    if [[ -z "$menu_choice" ]]; then
+      empty_inputs=$((empty_inputs + 1))
+      if (( empty_inputs >= 3 )); then
+        exit 0
+      fi
+      continue
+    fi
+    empty_inputs=0
+
+    case "$menu_choice" in
+      1)
+        echo
+        do_start || true
+        echo
+        menu_pause
+        ;;
+      2)
+        echo
+        do_stop || true
+        MENU_STARTED_SERVER=0
+        echo
+        menu_pause
+        ;;
+      3)
+        echo
+        do_stop || true
+        MENU_STARTED_SERVER=0
+        do_start || true
+        echo
+        menu_pause
+        ;;
+      4)
+        echo
+        do_status || true
+        echo
+        if ensure_env && ensure_venv; then
+          "$VENV_PY" scripts/admin_cli.py --check-db || true
+        fi
+        echo
+        menu_pause
+        ;;
+      5)
+        echo
+        do_logs_menu || true
+        echo
+        menu_pause
+        ;;
+      6)
+        echo
+        load_app_config || true
+        get_server_state
+        if [[ "$STATE_CODE" != "running" ]]; then
+          echo "El servidor no esta respondiendo en http://${HEALTH_HOST}:${APP_PORT}."
+          echo "Inicia primero con la opcion 1."
+        elif has_gui_browser; then
+          echo "Abriendo http://${HEALTH_HOST}:${APP_PORT} ..."
+          open_browser "http://${HEALTH_HOST}:${APP_PORT}" || true
+        else
+          echo "Entorno sin interfaz grafica (SSH/headless) o xdg-open no disponible."
+          echo "Abre manualmente en tu navegador: http://${HEALTH_HOST}:${APP_PORT}"
+          if [[ "$APP_HOST" == "0.0.0.0" || "$APP_HOST" == "::" || "$APP_HOST" == "[::]" ]]; then
+            echo "(Tambien accesible en la IP/dominio del servidor por el puerto ${APP_PORT})"
+          fi
+        fi
+        echo
+        menu_pause
+        ;;
+      7)
+        echo
+        if ensure_env && ensure_venv; then
+          "$VENV_PY" scripts/admin_cli.py || true
+        fi
+        echo
+        menu_pause
+        ;;
+      8)
+        echo
+        if ensure_env && ensure_venv; then
+          "$VENV_PY" scripts/admin_cli.py --apply-schema || true
+        fi
+        echo
+        menu_pause
+        ;;
+      0)
+        exit 0
+        ;;
+      *)
+        echo "Opcion no valida."
+        menu_pause
+        ;;
+    esac
+  done
+}
+
+mode=""
 declare -a extra_args=()
 mode_set=0
 
@@ -725,6 +1083,15 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+if [[ -z "$mode" ]]; then
+  if [[ "${ZEROXCRYP_NONINTERACTIVE:-0}" == "1" || "$NO_BROWSER" -eq 1 ]]; then
+    mode="start"
+  else
+    run_menu
+    exit 0
+  fi
+fi
 
 case "$mode" in
   start)
@@ -771,13 +1138,13 @@ case "$mode" in
     do_logs
     ;;
   admin)
-    ensure_env
-    ensure_venv
+    ensure_env || exit 1
+    ensure_venv || exit 1
     exec "$VENV_PY" scripts/admin_cli.py "${extra_args[@]}"
     ;;
   schema)
-    ensure_env
-    ensure_venv
+    ensure_env || exit 1
+    ensure_venv || exit 1
     exec "$VENV_PY" scripts/admin_cli.py --apply-schema "${extra_args[@]}"
     ;;
   *)
