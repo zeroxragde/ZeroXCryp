@@ -327,7 +327,7 @@ async def security_headers_middleware(request: Request, call_next):
             if not APP_API_TOKEN or not hmac.compare_digest(x_app_token, APP_API_TOKEN):
                 response = JSONResponse(
                     status_code=status.HTTP_401_UNAUTHORIZED,
-                    content={"detail": "Token de aplicación inválido."},
+                    content={"detail": "Acceso no autorizado."},
                 )
                 response.headers["Cache-Control"] = "no-store"
                 response.headers["X-Content-Type-Options"] = "nosniff"
@@ -395,14 +395,14 @@ def database():
             client_flags=[mysql.connector.ClientFlag.FOUND_ROWS],
         )
     except (mysql.connector.Error, ValueError) as exc:
-        raise HTTPException(status_code=503, detail="La base de datos no está disponible.") from exc
+        raise HTTPException(status_code=503, detail="Servicio no disponible en este momento.") from exc
 
 
 def issue_token(
     user_id: int, session_days: int = MIN_SESSION_DAYS, never_expires: bool = False
 ) -> str:
     if len(JWT_SECRET) < 32:
-        raise HTTPException(status_code=503, detail="Configura JWT_SECRET con al menos 32 caracteres.")
+        raise HTTPException(status_code=503, detail="Servicio no disponible en este momento.")
     if never_expires or int(session_days) <= 0:
         return jwt.encode({"sub": str(user_id), "never_expires": True}, JWT_SECRET, algorithm=JWT_ALGORITHM)
     days = max(MIN_SESSION_DAYS, min(MAX_SESSION_DAYS, int(session_days)))
@@ -412,12 +412,12 @@ def issue_token(
 
 def require_jwt_config():
     if len(JWT_SECRET) < 32:
-        raise HTTPException(status_code=503, detail="El servidor aún no configuró JWT_SECRET.")
+        raise HTTPException(status_code=503, detail="Servicio no disponible en este momento.")
 
 
 def require_vault_master_key() -> str:
     if len(VAULT_MASTER_KEY) < 32:
-        raise HTTPException(status_code=503, detail="El servidor aún no configuró VAULT_MASTER_KEY.")
+        raise HTTPException(status_code=503, detail="Servicio no disponible en este momento.")
     return VAULT_MASTER_KEY
 
 
@@ -547,7 +547,7 @@ def _resolve_user_vault_key_b64(row: dict) -> str:
         try:
             raw_key = unwrap_vault_key(wrapped, nonce, row["vault_salt"])
         except Exception as exc:
-            raise HTTPException(status_code=500, detail="No se pudo descifrar la clave de la bóveda.") from exc
+            raise HTTPException(status_code=500, detail="No se pudo abrir tu espacio en este momento.") from exc
         return base64.urlsafe_b64encode(raw_key).decode("ascii").rstrip("=")
     return derive_user_vault_key_b64(row["vault_salt"])
 
@@ -791,7 +791,7 @@ def forgot_password(body: ForgotPasswordBody):
     if not _is_smtp_configured():
         raise HTTPException(
             status_code=503,
-            detail="El envío de correo (SMTP) aún no está configurado en el servidor. Configura SMTP_* en .env o usa scripts/admin_cli.py.",
+            detail="La recuperación por correo no está disponible en este momento.",
         )
     email = str(body.email).strip().lower()
     connection = database()
@@ -1146,7 +1146,7 @@ def download_android_apk():
     if apk_path is None:
         raise HTTPException(
             status_code=404,
-            detail="El archivo APK de Android no está disponible en el servidor.",
+            detail="La descarga de Android no está disponible en este momento.",
         )
     return FileResponse(
         apk_path,

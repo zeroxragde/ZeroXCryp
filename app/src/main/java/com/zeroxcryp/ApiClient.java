@@ -346,7 +346,7 @@ public final class ApiClient {
         }
         if (status == 401) return "Tu sesión expiró; inicia sesión nuevamente.";
         if (status == 423) return "Cuenta bloqueada por 5 intentos fallidos. Recupera tu contraseña con tu correo electrónico.";
-        if (status == 503) return "El servidor no está disponible en este momento.";
+        if (status == 503) return "Servicio no disponible en este momento.";
         return "No se pudo completar la solicitud (HTTP " + status + ").";
     }
 

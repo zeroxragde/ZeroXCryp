@@ -246,7 +246,7 @@ public class MainActivity extends Activity {
                     loadItemsAndOpenDashboard(true);
                 } catch (Exception e) {
                     clearSessionState();
-                    showAuthView("No se pudo importar la clave de cifrado.");
+                    showAuthView("No se pudo abrir tu espacio. Inicia sesión de nuevo.");
                 }
             }
 
@@ -498,7 +498,7 @@ public class MainActivity extends Activity {
 
     private void loadItemsAndOpenDashboard(boolean openDashboardAfter) {
         if (vaultKey == null) {
-            handleUnauthorized("La clave de cifrado no está disponible.");
+            handleUnauthorized("Tu sesión expiró; inicia sesión nuevamente.");
             return;
         }
         isRefreshing = true;
@@ -727,7 +727,7 @@ public class MainActivity extends Activity {
         root.setPadding(dp(22), dp(28), dp(22), dp(32));
         scroll.addView(root);
 
-        // Top brand row + AES badge
+        // Top brand row + encrypted badge
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -740,7 +740,7 @@ public class MainActivity extends Activity {
         // Hero tagline
         TextView hero = UiTheme.label(
             this,
-            "Tus notas y accesos, cifrados en tu dispositivo.",
+            "Tus notas y accesos están cifrados.",
             13.5f,
             UiTheme.MUTED,
             false
@@ -815,7 +815,7 @@ public class MainActivity extends Activity {
         footLp.topMargin = dp(20);
         root.addView(foot, footLp);
         foot.addView(UiTheme.icon(this, R.drawable.ic_shield, UiTheme.GREEN, 14));
-        TextView footText = UiTheme.label(this, "  Cifrado local AES-256-GCM · App nativa", 11.5f, UiTheme.SUBTLE, false);
+        TextView footText = UiTheme.label(this, "  Tus datos están protegidos", 11.5f, UiTheme.SUBTLE, false);
         foot.addView(footText);
 
         setContentView(scroll);
@@ -834,7 +834,7 @@ public class MainActivity extends Activity {
 
     private void buildLoginForm(LinearLayout container, String initialError) {
         container.addView(UiTheme.label(this, "Qué bueno verte.", 22f, UiTheme.TEXT, true));
-        TextView sub = UiTheme.label(this, "Entra a tu espacio personal para ver tus notas y accesos.", 12.5f, UiTheme.MUTED, false);
+        TextView sub = UiTheme.label(this, "Inicia sesión para ver tus notas y accesos.", 12.5f, UiTheme.MUTED, false);
         sub.setPadding(0, dp(4), 0, dp(14));
         container.addView(sub);
 
@@ -880,7 +880,7 @@ public class MainActivity extends Activity {
 
         TextView foot = UiTheme.label(
             this,
-            "Tu bóveda se descifra automáticamente en memoria al iniciar sesión.",
+            "Tus datos están cifrados.",
             11f,
             UiTheme.SUBTLE,
             false
@@ -913,7 +913,7 @@ public class MainActivity extends Activity {
                         String jwt = result.optString("token", "");
                         String keyB64 = result.optString("vault_key_b64", "");
                         if (jwt.isEmpty() || keyB64.isEmpty()) {
-                            throw new IllegalStateException("No se recibió la clave de cifrado de la sesión.");
+                            throw new IllegalStateException("No se pudo iniciar sesión en este momento.");
                         }
                         SecretKey imported = VaultCrypto.importKey(keyB64);
                         sessionStore.saveToken(jwt);
@@ -1173,7 +1173,7 @@ public class MainActivity extends Activity {
 
     private void buildRegisterForm(LinearLayout container, String initialError) {
         container.addView(UiTheme.label(this, "Crea tu espacio.", 22f, UiTheme.TEXT, true));
-        TextView sub = UiTheme.label(this, "Crea tu cuenta para guardar tus notas y accesos cifrados.", 12.5f, UiTheme.MUTED, false);
+        TextView sub = UiTheme.label(this, "Crea tu cuenta para guardar tus notas y accesos protegidos.", 12.5f, UiTheme.MUTED, false);
         sub.setPadding(0, dp(4), 0, dp(12));
         container.addView(sub);
 
@@ -1205,7 +1205,7 @@ public class MainActivity extends Activity {
 
         TextView phraseHint = UiTheme.label(
             this,
-            "Se combina con el salt del sistema para cifrar tus datos en la base de datos. No volverá a pedirse al iniciar sesión.",
+            "Esta frase ayuda a proteger tus datos. No volverá a pedirse al iniciar sesión.",
             11f,
             UiTheme.SUBTLE,
             false
@@ -1268,7 +1268,7 @@ public class MainActivity extends Activity {
                         String jwt = result.optString("token", "");
                         String keyB64 = result.optString("vault_key_b64", "");
                         if (jwt.isEmpty() || keyB64.isEmpty()) {
-                            throw new IllegalStateException("No se recibió la clave de cifrado de la sesión.");
+                            throw new IllegalStateException("No se pudo crear tu espacio en este momento.");
                         }
                         SecretKey imported = VaultCrypto.importKey(keyB64);
                         sessionStore.saveToken(jwt);
@@ -3068,7 +3068,7 @@ public class MainActivity extends Activity {
 
         TextView secInfo = UiTheme.label(
             this,
-            "La clave AES-256-GCM vive únicamente en RAM y nunca se guarda en disco.",
+            "Tus notas y accesos están protegidos.",
             11.5f,
             UiTheme.SUBTLE,
             false

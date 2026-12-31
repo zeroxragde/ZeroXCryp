@@ -16,8 +16,8 @@
       <div id="headerActions" class="header-actions" hidden></div>
     </header>
     <section id="authView" class="auth-layout">
-      <div class="hero-copy"><div class="eyebrow"><span class="live-dot"></span> ESPACIO PERSONAL CIFRADO</div><h1>Todo lo que<br />quieres guardar,<br /><em>en privado.</em></h1><p>Notas e inicios de sesión en un solo lugar. Cifrados antes de llegar al servidor.</p>
-        <div class="hero-pills"><span>◈ AES-GCM</span><span>● Privado por diseño</span></div>
+      <div class="hero-copy"><div class="eyebrow"><span class="live-dot"></span> ESPACIO PERSONAL CIFRADO</div><h1>Todo lo que<br />quieres guardar,<br /><em>en privado.</em></h1><p>Notas e inicios de sesión en un solo lugar. Tus datos están cifrados.</p>
+        <div class="hero-pills"><span>◈ CIFRADO ACTIVO</span><span>● Privado por diseño</span></div>
         <div class="hero-actions"><a class="button apk-download-btn" href="/api/download/android" download="ZeroXCryp.apk"><span>↓</span> Descargar APK Android</a></div>
       </div>
       <section class="auth-card glass" aria-live="polite">
@@ -30,7 +30,7 @@
       <nav class="section-tabs" aria-label="Secciones"><button class="section-tab active" data-section="notes"><span>▤</span> Notas <b id="noteCount">0</b></button><button class="section-tab" data-section="accesses"><span>⌘</span> Accesos <b id="accessCount">0</b></button><span class="tab-line"></span></nav>
       <div class="toolbar"><div class="search-wrap"><span>⌕</span><input id="search" type="search" placeholder="Buscar en tu espacio" autocomplete="off" /></div><div class="toolbar-actions"><label class="sort-wrap" aria-label="Ordenar tarjetas"><span>⇅</span><select id="sortSelect" aria-label="Ordenar tarjetas"><option value="custom">Personalizado</option><option value="newest">Más recientes</option><option value="oldest">Más antiguos</option><option value="az">A-Z</option></select></label><button id="newItem" class="button button-primary"><span>＋</span><span id="newItemLabel">Nueva nota</span></button></div></div>
       <div id="itemsGrid" class="items-grid"></div>
-      <footer class="app-footer"><span>ZeroXCryp · <span id="footerEmail"></span></span><a class="footer-apk-link" href="/api/download/android" download="ZeroXCryp.apk">↓ Descargar APK Android</a><span><i></i> Tus datos se descifran en este dispositivo</span></footer>
+      <footer class="app-footer"><span>ZeroXCryp · <span id="footerEmail"></span></span><a class="footer-apk-link" href="/api/download/android" download="ZeroXCryp.apk">↓ Descargar APK Android</a><span><i></i> Tus datos están protegidos</span></footer>
     </section>
   </main>
   <dialog id="editorDialog" class="modal"><form id="editorForm" class="modal-card" method="dialog"><div class="modal-heading"><div><div class="eyebrow">NUEVO CONTENIDO</div><h2 id="editorTitle">Nueva nota</h2></div><button type="button" id="closeEditor" class="close-button" aria-label="Cerrar">×</button></div><div id="editorFields"></div><p id="editorError" class="form-error" hidden></p><div class="modal-actions"><button type="button" id="deleteItem" class="button button-danger" hidden>Eliminar</button><span></span><button type="button" class="button button-quiet" id="cancelEdit">Cancelar</button><button type="submit" class="button button-primary">Guardar</button></div></form></dialog>
@@ -45,7 +45,7 @@
         <label class="field">NOMBRE<input id="profileName" name="name" type="text" maxlength="120" required /></label>
         <p id="profileSessionStatus" class="session-status"></p>
         <label class="checkbox-row"><input id="profileNeverExpires" type="checkbox" /><span>Sesión sin vencimiento</span></label>
-        <label class="field">DURACIÓN DE SESIÓN (DÍAS)<input id="profileSessionDays" name="session_days" type="number" min="0" max="90" required /><small>0 = sin vencimiento, o de 1 a 90 días. Si no lo configuras, en web dura 1 día y en la APK Android no vence. Tu clave de cifrado nunca se guarda en el navegador.</small></label>
+        <label class="field">DURACIÓN DE SESIÓN (DÍAS)<input id="profileSessionDays" name="session_days" type="number" min="0" max="90" required /><small>0 = sin vencimiento, o de 1 a 90 días. Si no lo configuras, en web dura 1 día y en la app Android no vence.</small></label>
         <p id="profileError" class="form-error" hidden></p>
         <div class="modal-actions"><span></span><button type="submit" id="saveProfileBtn" class="button button-primary">Guardar perfil</button></div>
       </form>
@@ -91,6 +91,6 @@
     </section>
   </dialog>
   <div id="toast" class="toast" hidden></div>
-  <script src="/app.js?v=8" defer></script>
+  <script src="/app.js?v=9" defer></script>
 </body>
 </html>

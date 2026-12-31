@@ -101,13 +101,13 @@
       ? `<div class="auth-error${isLocked ? ' locked' : ''}">${escapeHtml(error)}${isLocked ? '<button type="button" class="locked-recover-btn" id="lockedRecoverBtn">Recuperar contraseña por correo →</button>' : ''}</div>`
       : '';
     authContent.innerHTML = authMode === 'login' ? `
-      <h2>Qué bueno verte.</h2><p class="auth-sub">Entra a tu espacio personal para ver tus notas y accesos.</p>
+      <h2>Qué bueno verte.</h2><p class="auth-sub">Inicia sesión para ver tus notas y accesos.</p>
       <form id="loginForm">${authField('CORREO ELECTRÓNICO', 'email', 'email', 'tu@correo.com')}${authField('CONTRASEÑA DE CUENTA', 'password', 'password', 'Tu contraseña de cuenta', '', 'current-password')}
       <div class="login-aux-row"><button type="button" id="forgotPasswordBtn" class="forgot-link">¿Olvidaste tu contraseña?</button></div>
-      ${errorHtml}<button class="button button-primary auth-submit" type="submit">Entrar a mi espacio&nbsp; →</button></form><p class="auth-foot">Tu bóveda se descifra automáticamente al iniciar sesión en este dispositivo.</p>` : `
-      <h2>Crea tu espacio.</h2><p class="auth-sub">Crea tu cuenta para guardar tus notas y accesos cifrados.</p>
-      <form id="registerForm">${authField('NOMBRE', 'name', 'text', 'Cómo te llamas')}${authField('CORREO ELECTRÓNICO', 'email', 'email', 'tu@correo.com')}${authField('CONTRASEÑA DE CUENTA', 'password', 'password', '12 caracteres o más')}${authField('CONFIRMAR CONTRASEÑA DE CUENTA', 'password_confirm', 'password', 'Repite tu contraseña de cuenta')}${authField('FRASE DE CIFRADO', 'vault_key', 'password', '8 caracteres o más', 'Se combina con el salt del sistema para cifrar tus datos en MySQL. No volverá a pedirse al iniciar sesión.')}${authField('CONFIRMAR FRASE DE CIFRADO', 'vault_key_confirm', 'password', 'Repite tu frase de cifrado')}
-      <p class="auth-error" ${error ? '' : 'hidden'}>${escapeHtml(error)}</p><button class="button button-primary auth-submit" type="submit">Crear mi espacio&nbsp; →</button></form><p class="auth-foot">MySQL almacena un hash de tu contraseña y contenido cifrado con AES-GCM.</p>`;
+      ${errorHtml}<button class="button button-primary auth-submit" type="submit">Entrar a mi espacio&nbsp; →</button></form><p class="auth-foot">Tus datos están cifrados.</p>` : `
+      <h2>Crea tu espacio.</h2><p class="auth-sub">Crea tu cuenta para guardar tus notas y accesos protegidos.</p>
+      <form id="registerForm">${authField('NOMBRE', 'name', 'text', 'Cómo te llamas')}${authField('CORREO ELECTRÓNICO', 'email', 'email', 'tu@correo.com')}${authField('CONTRASEÑA DE CUENTA', 'password', 'password', '12 caracteres o más')}${authField('CONFIRMAR CONTRASEÑA DE CUENTA', 'password_confirm', 'password', 'Repite tu contraseña de cuenta')}${authField('FRASE DE CIFRADO', 'vault_key', 'password', '8 caracteres o más', 'Esta frase ayuda a proteger tus datos. No volverá a pedirse al iniciar sesión.')}${authField('CONFIRMAR FRASE DE CIFRADO', 'vault_key_confirm', 'password', 'Repite tu frase de cifrado')}
+      <p class="auth-error" ${error ? '' : 'hidden'}>${escapeHtml(error)}</p><button class="button button-primary auth-submit" type="submit">Crear mi espacio&nbsp; →</button></form><p class="auth-foot">Tus notas y accesos están protegidos.</p>`;
     if (prefillEmail) {
       const emailInput = authContent.querySelector('input[name="email"]');
       if (emailInput) emailInput.value = prefillEmail;
@@ -257,7 +257,7 @@
       const result = await api('/api/auth/register', { method: 'POST', body: JSON.stringify({ name: form.get('name'), email: form.get('email'), password, vault_key: vaultPhrase }) });
       saveSessionToken(result.token); user = result;
       vaultKey = await importVaultKey(result.vault_key_b64);
-      if (!vaultKey) throw new Error('No se recibió la clave de cifrado de la sesión.');
+      if (!vaultKey) throw new Error('No se pudo abrir tu espacio en este momento.');
       items = [];
       showDashboard();
     } catch (error) {
@@ -267,7 +267,7 @@
   }
   async function openDashboard() {
     try {
-      if (!vaultKey) throw new Error('No se recibió la clave de cifrado de la sesión.');
+      if (!vaultKey) throw new Error('No se pudo abrir tu espacio en este momento.');
       const encryptedItems = await api('/api/items');
       items = await Promise.all(encryptedItems.map(async item => {
         try {
@@ -287,7 +287,7 @@
     if (!badge) return;
     badge.classList.remove('locked');
     badge.innerHTML = '<span>◈</span> CIFRADO ACTIVO';
-    badge.title = 'Bóveda descifrada en este dispositivo';
+    badge.title = 'Tus datos están protegidos';
     $('#welcomeCopy').textContent = 'Tus notas y accesos, guardados de forma privada.';
   }
   function showDashboard() {
@@ -295,7 +295,7 @@
     const name = user?.name || user?.email || 'Mi espacio'; $('#welcomeTitle').textContent = `Hola, ${name.split(' ')[0]}.`;
     $('#footerEmail').textContent = user?.email || '';
     const nativeSettings = window.ZeroXCrypNative ? '<button class="icon-button" id="serverSettings" title="Cambiar servidor" aria-label="Cambiar servidor">⚙</button>' : '';
-    $('#headerActions').innerHTML = `${nativeSettings}<button type="button" id="openProfile" class="user-chip-btn" title="Perfil, sesión y tokens Android"><span class="avatar">${escapeHtml(name.trim().slice(0, 1).toUpperCase())}</span><span>${escapeHtml(user?.email || '')}</span></button><button class="icon-button" id="logout" title="Cerrar sesión" aria-label="Cerrar sesión">↪</button>`;
+    $('#headerActions').innerHTML = `${nativeSettings}<button type="button" id="openProfile" class="user-chip-btn" title="Perfil y sesión"><span class="avatar">${escapeHtml(name.trim().slice(0, 1).toUpperCase())}</span><span>${escapeHtml(user?.email || '')}</span></button><button class="icon-button" id="logout" title="Cerrar sesión" aria-label="Cerrar sesión">↪</button>`;
     $('#logout').addEventListener('click', logout);
     $('#openProfile').addEventListener('click', openProfile);
     $('#serverSettings')?.addEventListener('click', () => window.ZeroXCrypNative.openServerSettings());
@@ -836,6 +836,6 @@
     }
   }
   if (!window.isSecureContext || !crypto.subtle) {
-    $('#authContent').innerHTML = '<h2>Se requiere conexión segura.</h2><p class="auth-sub">Abre ZeroXCryp desde una dirección HTTPS. El navegador bloquea el cifrado en una conexión insegura.</p>';
+    $('#authContent').innerHTML = '<h2>Se requiere conexión segura.</h2><p class="auth-sub">Abre ZeroXCryp desde una dirección HTTPS para continuar.</p>';
   } else restoreSession();
 })();
